@@ -14,6 +14,25 @@ const file = document.querySelector<HTMLInputElement>("#file")!;
 const undo = document.querySelector<HTMLButtonElement>("#undo")!;
 const api = Promise.all([loadLut(), createBinary(), createTools()]);
 let revision = 0;
+let running = true;
+const warning = document.querySelector<HTMLElement>("#paused-warning")!;
+let warningTimer: number;
+
+function hideWarning() {
+  clearTimeout(warningTimer);
+  warning.hidden = true;
+}
+
+function warnPaused(port: HTMLElement) {
+  const rect = port.getBoundingClientRect();
+  clearTimeout(warningTimer);
+  warning.hidden = false;
+  const x = rect.left + (rect.width - warning.offsetWidth) / 2;
+  const above = rect.top - warning.offsetHeight - 6;
+  warning.style.left = Math.max(8, Math.min(x, innerWidth - warning.offsetWidth - 8)) + "px";
+  warning.style.top = (above >= 8 ? above : rect.bottom + 6) + "px";
+  warningTimer = window.setTimeout(hideWarning, 3000);
+}
 let dispose: (() => void) | undefined;
 let refreshLink: (() => void) | undefined;
 let noticeTimer: number;
@@ -29,7 +48,7 @@ function fail(error: unknown) {
 }
 
 async function start(width: number, height: number,
-    previous?: { width: number; configs: Rule[][]; running: boolean }, restored?: Design) {
+    previous?: { width: number; configs: Rule[][] }, restored?: Design) {
   const token = ++revision;
   const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height), api]);
   if (token !== revision) return;
@@ -71,6 +90,7 @@ async function start(width: number, height: number,
         entry.high = !entry.high;
         circuit.setInput(side, index, entry.high);
         render();
+        if (!running) warnPaused(button);
       };
     }
   }
@@ -116,6 +136,7 @@ async function start(width: number, height: number,
   }
 
   function run() {
+    hideWarning();
     stop();
     const interval = Math.max(1, Math.min(10000, delay.valueAsNumber || Number(delay.defaultValue)));
     delay.valueAsNumber = interval;
@@ -124,7 +145,7 @@ async function start(width: number, height: number,
     step.disabled = true;
   }
 
-  dispose = () => { stop(); waves.dispose(); };
+  dispose = () => { hideWarning(); stop(); waves.dispose(); };
   function snapshot(): Design {
     const luts = cells.map((_, i) => circuit.getLut(i % width + 1, Math.floor(i / width) + 1));
     return { width, height, luts };
@@ -149,7 +170,6 @@ async function start(width: number, height: number,
   refreshLink = syncLink;
   const editor = setupEditor(cells, width, lutApi, configs, (index, lut) => {
     remember();
-    stop();
     circuit.setLut(index % width + 1, Math.floor(index / width) + 1, lut);
     render();
     syncLink();
@@ -157,7 +177,6 @@ async function start(width: number, height: number,
   const lutAt = editor.currentLut;
   cells.forEach((_, i) => circuit.setLut(i % width + 1, Math.floor(i / width) + 1, lutAt(i)));
   function replace(luts: bigint[]) {
-    stop();
     luts.forEach((value, i) => {
       const x = i % width + 1, y = Math.floor(i / width) + 1;
       if (value === circuit.getLut(x, y)) return;
@@ -206,11 +225,15 @@ async function start(width: number, height: number,
       window.prompt("共有URLをコピー", url);
     }
   };
-  step.onclick = advance;
-  play.onclick = () => timer === undefined ? run() : stop();
+  step.onclick = () => { hideWarning(); advance(); };
+  play.onclick = () => {
+    running = !running;
+    if (running) run();
+    else stop();
+  };
   delay.onchange = () => { if (timer !== undefined) run(); };
   document.querySelector<HTMLButtonElement>("#reset")!.onclick = () => {
-    stop();
+    hideWarning();
     circuit.reset();
     for (const port of ports) port.high = false;
     ticks = 0;
@@ -240,7 +263,7 @@ async function start(width: number, height: number,
     button.disabled = true;
     try {
       await start(newWidth, newHeight, {
-        width, configs, running: timer !== undefined,
+        width, configs,
       });
     } catch (error) {
       message.textContent = String(error);
@@ -250,7 +273,7 @@ async function start(width: number, height: number,
   };
   render();
   syncLink();
-  if (previous?.running ?? true) run();
+  if (running) run();
 }
 
 async function open(source?: File) {

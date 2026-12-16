@@ -150,6 +150,13 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 .tools button, .files button { font-size: 14px; padding: 0 5px }
 #range { min-width: 4ch; color: #bbb; font-family: monospace }
 #notice { color: #ffe2a9 }
+#paused-warning {
+  position: fixed; z-index: 2; pointer-events: none;
+  max-width: calc(100vw - 16px); padding: 5px 10px;
+  background: #15110a; border: 1px solid orange; color: #ffe2a9;
+  font-size: 14px; text-align: center;
+}
+#paused-warning::first-line { color: orange; font-weight: 600 }
 #cells { user-select: none }
 #cells > button.range { outline: 2px solid #52baff; outline-offset: -2px }
 @media (max-width: 900px) {
