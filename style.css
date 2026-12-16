@@ -1,0 +1,29 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #101619; color: #eef6f3; font-family: system-ui, sans-serif }
+header, .status, .controls, .board { display: flex; align-items: center; justify-content: space-between }
+header { border-bottom: 1px solid #334043; padding: 20px 6vw; font: 20px monospace }
+a, p, .status { color: #a8bcbd }
+a { font-size: 15px }
+main { width: min(960px, 92vw); margin: 12vh auto }
+h1 { font-size: clamp(28px, 4vw, 46px); margin: 0 }
+section { margin-top: 36px; border: 1px solid #425457; border-radius: 16px; background: #192326; overflow: hidden }
+.status, .controls { padding: 20px; font: 16px monospace }
+#tick { color: #72ebbd }
+.board { padding: 10% 3%; background: radial-gradient(#354346 1px, transparent 1px) 50% 50% / 16px 16px, #121b1e }
+#cells { flex: 1; display: flex }
+#cells span { width: 12.5%; aspect-ratio: 1; display: grid; place-items: center; color: #809497; background: linear-gradient(currentColor,currentColor) center / 100% 3px no-repeat; border: 1px solid #354347 }
+#cells span::after { content: ""; width: 27%; aspect-ratio: 1; border: 3px solid; border-radius: 50%; background: #121b1e }
+#cells .on { color: #72ebbd }
+#cells .on::after { background: currentColor; box-shadow: 0 0 17px #72ebbd80 }
+button, #output { border: 1px solid #53696e; background: #243236; color: inherit; border-radius: 8px; padding: 11px 16px; font: 600 14px system-ui; white-space: pre-line; text-align: center }
+button { cursor: pointer }
+button:hover { border-color: #72ebbd }
+button:disabled { opacity: .45 }
+#input, #output { width: clamp(48px, 10vw, 86px); padding: 10px 0; font-size: 13px }
+#play, #input[aria-pressed=true], #output.on { background: #72ebbd; color: #092d26 }
+.controls { justify-content: flex-start; gap: 8px; flex-wrap: wrap }
+#reset { margin-left: auto }
+@media(max-width: 480px) {
+  .controls { padding: 12px }
+  button { padding: 10px 8px }
+}

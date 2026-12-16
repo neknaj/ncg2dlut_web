@@ -1,0 +1,16 @@
+{
+  "name": "ncg2dlut-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc && node runtime.test.ts",
+    "build": "tsc && vite build --base=./ --target=es2022"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  },
+  "dependencies": {
+    "@neknaj/ncg2dlut-wat": "0.1.0"
+  }
+}
