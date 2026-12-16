@@ -34,6 +34,23 @@ function evaluate({ gate, mask }: Rule) {
 const empty = (): Rule => ({ gate: "LOW", mask: 0 });
 const wire = (): Rule[] => [empty(), { gate: "BUF", mask: 8 }, empty(), empty()];
 
+// The file stores truth tables only. Prefer simple gates when several match.
+const known = new Map<number, Rule>();
+for (const gate of gates) {
+  if (gate === "LUT") continue;
+  for (let mask = 1; mask <= 15; mask++) {
+    if ((gate === "BUF" || gate === "NOT") && (mask & (mask - 1))) continue;
+    const rule = { gate, mask };
+    const bits = evaluate(rule);
+    if (!known.has(bits)) known.set(bits, rule);
+  }
+}
+
+export function fromLut(value: bigint, api: Awaited<ReturnType<typeof loadLut>>): Rule[] {
+  const { up, right, down, left } = api.decomposeLut(value);
+  return [up, right, down, left].map(mask => known.get(mask) ?? { gate: "LUT", mask });
+}
+
 type Edit =
   | { type: "replace"; rules: Rule[] }
   | { type: "packed"; value: bigint }
@@ -209,7 +226,6 @@ export function setupEditor(cells: HTMLButtonElement[], width: number,
   cells.forEach((cell, i) => {
     updateLabel(i);
     cell.setAttribute("aria-label", "セル " + (i + 1));
-    cell.onclick = () => { selected = i; render(); };
   });
 
   labels.forEach((label, i) => {
@@ -260,7 +276,14 @@ export function setupEditor(cells: HTMLButtonElement[], width: number,
     dispatch({ type: "replace", rules: wire() });
   };
   render();
-  return currentLut;
+  return {
+    currentLut, initial: selected,
+    select(i: number) { selected = i; render(); },
+    replace(i: number, lut: bigint) {
+      configs[i] = fromLut(lut, lutApi);
+      updateLabel(i);
+    },
+  };
 }
 
 export function layout(width: number, height: number, previous?: { width: number; configs: Rule[][] }) {

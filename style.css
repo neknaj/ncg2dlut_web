@@ -29,8 +29,8 @@ a { color: #ddd }
 .test span { font-size: 14px; color: #52baff }
 .test span + br + span { color: orange }
 #probe { --pitch: 108px; width: var(--pitch); height: var(--pitch); background: #080808; border: 1px solid #333 }
-#probe .in::before { opacity: .24 }
-#probe .out::before { display: none }
+#probe { --idle-ring: color-mix(in srgb, currentColor 25%, transparent) }
+#probe .in::before, #probe .out::before { display: none }
 #probe output.out { font-size: 0; cursor: default }
 
 #probe button:is(:hover,:focus-visible) { background: #52baff55 }
@@ -141,5 +141,18 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 #packed:invalid { border-color: red }
 #rules input { grid-column: 3 / -1; width: 100%; padding-inline: 2px; font: 12px/1.9 monospace; color: #ffe2a9 }
 #rules input:invalid { border-color: red }
-.bar:has(+ .board .picking) .normal-hint, .pick-hint { display: none }
-@media (min-width: 1101px) { .bar:has(+ .board .picking) .pick-hint { display: inline } }
+.workspace:has(.picking) .normal-hint, .pick-hint { display: none }
+@media (min-width: 1101px) { .workspace:has(.picking) .pick-hint { display: inline } }
+.bar, .tools { flex-wrap: wrap }
+.files, .tools { display: flex; gap: 4px; align-items: center }
+.files a { margin-left: 5px }
+.tools { padding: 2px 9px 5px; border-bottom: 1px solid #333; font-size: 14px }
+.tools button, .files button { font-size: 14px; padding: 0 5px }
+#range { min-width: 4ch; color: #bbb; font-family: monospace }
+#notice { color: #ffe2a9 }
+#cells { user-select: none }
+#cells > button.range { outline: 2px solid #52baff; outline-offset: -2px }
+@media (max-width: 900px) {
+  .workspace { height: calc(70vw + 285px) }
+  .workspace.collapsed { height: calc(70vw + 165px) }
+}

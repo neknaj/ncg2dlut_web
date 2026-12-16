@@ -1,17 +1,42 @@
 import { showSignals } from "./signals.ts";
 import { createCircuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
-import { setupEditor, layout, type Rule } from "./editor.ts";
+import { setupEditor, layout, fromLut, type Rule } from "./editor.ts";
+import { createBinary, fragment, maxBytes, unpack, type Design } from "./binary.ts";
+import { createTools, selectRange } from "./selection.ts";
 import { loadLut } from "@neknaj/ncg2dlut-wat";
 
 const form = document.querySelector<HTMLFormElement>("#size")!;
 const message = document.querySelector<HTMLElement>("#error")!;
+const notice = document.querySelector<HTMLElement>("#notice")!;
+const share = document.querySelector<HTMLButtonElement>("#share")!;
+const file = document.querySelector<HTMLInputElement>("#file")!;
+const undo = document.querySelector<HTMLButtonElement>("#undo")!;
+const api = Promise.all([loadLut(), createBinary(), createTools()]);
+let revision = 0;
+let dispose: (() => void) | undefined;
+let refreshLink: (() => void) | undefined;
+let noticeTimer: number;
+
+function report(text: string) {
+  notice.textContent = text;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { notice.textContent = ""; }, 6000);
+}
+
+function fail(error: unknown) {
+  report(error instanceof Error ? error.message : String(error));
+}
 
 async function start(width: number, height: number,
-    previous?: { width: number; configs: Rule[][]; dispose(): void; running: boolean }) {
-  const [circuit, lutApi] = await Promise.all([createCircuit(width, height), loadLut()]);
-  const configs = layout(width, height, previous);
-  previous?.dispose();
+    previous?: { width: number; configs: Rule[][]; running: boolean }, restored?: Design) {
+  const token = ++revision;
+  const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height), api]);
+  if (token !== revision) return;
+  const configs = restored ? restored.luts.map(lut => fromLut(lut, lutApi)) : layout(width, height, previous);
+  dispose?.();
+  form.querySelector<HTMLInputElement>("#width")!.valueAsNumber = width;
+  form.querySelector<HTMLInputElement>("#height")!.valueAsNumber = height;
   const board = document.querySelector<HTMLElement>("#cells")!;
   board.replaceChildren();
   board.style.setProperty("--cols", String(width + 2));
@@ -99,12 +124,88 @@ async function start(width: number, height: number,
     step.disabled = true;
   }
 
-  const lutAt = setupEditor(cells, width, lutApi, configs, (index, lut) => {
+  dispose = () => { stop(); waves.dispose(); };
+  function snapshot(): Design {
+    const luts = cells.map((_, i) => circuit.getLut(i % width + 1, Math.floor(i / width) + 1));
+    return { width, height, luts };
+  }
+  const historyStack: bigint[][] = [];
+  undo.disabled = true;
+  function remember() {
+    historyStack.push(snapshot().luts);
+    if (historyStack.length > 32) historyStack.shift();
+    undo.disabled = false;
+  }
+  function syncLink() {
+    const id = ++revision;
+    const oldHash = location.hash;
+    share.disabled = true;
+    fragment(binary.encode(snapshot())).then(hash => {
+      if (id !== revision || oldHash !== location.hash) return;
+      history.replaceState(null, "", hash);
+      share.disabled = false;
+    }).catch(error => { if (id === revision) fail(error); });
+  }
+  refreshLink = syncLink;
+  const editor = setupEditor(cells, width, lutApi, configs, (index, lut) => {
+    remember();
     stop();
     circuit.setLut(index % width + 1, Math.floor(index / width) + 1, lut);
     render();
+    syncLink();
   });
+  const lutAt = editor.currentLut;
   cells.forEach((_, i) => circuit.setLut(i % width + 1, Math.floor(i / width) + 1, lutAt(i)));
+  function replace(luts: bigint[]) {
+    stop();
+    luts.forEach((value, i) => {
+      const x = i % width + 1, y = Math.floor(i / width) + 1;
+      if (value === circuit.getLut(x, y)) return;
+      editor.replace(i, value);
+      circuit.setLut(x, y, value);
+    });
+    render();
+    syncLink();
+  }
+  let selected = editor.initial;
+  selectRange(cells, width, selected, i => {
+    selected = i;
+    editor.select(i);
+  }, (rect, op) => {
+    try {
+      const { result, luts } = tools.perform(snapshot(), rect, op);
+      if (op === "copy" || op === "cut") report(rect.w + "×" + rect.h + " をコピー");
+      if (luts) {
+        remember();
+        replace(luts);
+      }
+      return result;
+    } catch (error) {
+      fail(error);
+      return rect;
+    }
+  });
+  undo.onclick = () => {
+    const old = historyStack.pop();
+    if (old) { replace(old); editor.select(selected); }
+    undo.disabled = !historyStack.length;
+  };
+  document.querySelector<HTMLButtonElement>("#save")!.onclick = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([binary.encode(snapshot())], { type: "application/octet-stream" }));
+    link.download = "circuit-" + width + "x" + height + ".ncg2dlut";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  };
+  share.onclick = async () => {
+    const url = location.href;
+    try {
+      await navigator.clipboard.writeText(url);
+      report("URLをコピー（" + url.length + "文字）");
+    } catch {
+      window.prompt("共有URLをコピー", url);
+    }
+  };
   step.onclick = advance;
   play.onclick = () => timer === undefined ? run() : stop();
   delay.onchange = () => { if (timer !== undefined) run(); };
@@ -140,7 +241,6 @@ async function start(width: number, height: number,
     try {
       await start(newWidth, newHeight, {
         width, configs, running: timer !== undefined,
-        dispose() { stop(); waves.dispose(); },
       });
     } catch (error) {
       message.textContent = String(error);
@@ -149,7 +249,38 @@ async function start(width: number, height: number,
     }
   };
   render();
+  syncLink();
   if (previous?.running ?? true) run();
 }
 
-start(8, 5).catch(error => { message.textContent = String(error); });
+async function open(source?: File) {
+  const id = ++revision;
+  try {
+    if (source && source.size > maxBytes) throw new Error("ファイルが大きすぎる");
+    const [, binary] = await api;
+    const bytes = source ? new Uint8Array(await source.arrayBuffer()) : await unpack(location.hash);
+    const design = binary.decode(bytes);
+    if (id !== revision) return;
+    if (source && refreshLink && !confirm("現在の回路を読み込んだ回路に置き換えますか？")) {
+      refreshLink();
+      return;
+    }
+    await start(design.width, design.height, undefined, design);
+  } catch (error) {
+    if (id !== revision) return;
+    fail(error);
+    if (!refreshLink) await start(8, 5);
+    else refreshLink();
+  }
+}
+document.querySelector<HTMLButtonElement>("#open")!.onclick = () => file.click();
+file.onchange = () => {
+  const source = file.files?.[0];
+  file.value = "";
+  if (source) void open(source);
+};
+window.addEventListener("hashchange", () => {
+  if (location.hash.startsWith("#c=")) void open();
+});
+share.disabled = true;
+(location.hash.startsWith("#c=") ? open() : start(8, 5)).catch(fail);

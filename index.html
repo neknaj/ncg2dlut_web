@@ -40,13 +40,28 @@
       <p id="error" role="alert"></p>
     </aside>
     <div class="workspace">
+      <header>
       <div class="bar"><form id="size">
           <label>幅 <input id="width" type="number" min="1" max="128" required value="8"></label>
           <label>高さ <input id="height" type="number" min="1" max="128" required value="5"></label>
           <button>適用</button>
         </form><span class="normal-hint">右クリックで波形を選択</span><span class="pick-hint">外枠が入力・内側が出力</span>
-        <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
+        <div class="files">
+          <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bin,application/octet-stream">
+          <button id="save">保存</button><button id="share">URLをコピー</button>
+          <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
+        </div>
       </div>
+      <div class="tools">
+        <button id="extend" title="次に押すセルまで選択。ドラッグまたはShift＋クリックでも選択可">範囲 <span id="range"></span></button>
+        <button data-op="copy">コピー</button><button data-op="cut">切取</button><button data-op="paste">貼付</button>
+        <button data-op="rotate270" title="左に90度回転">↶ 90°</button><button data-op="rotate90" title="右に90度回転">↷ 90°</button>
+        <button data-op="flipX">左右反転</button><button data-op="flipY">上下反転</button>
+        <button data-op="fill" title="左上のセルで塗りつぶす">塗る</button><button data-op="clear">消去</button>
+        <button id="undo" disabled>元に戻す</button>
+        <output id="notice" role="status"></output>
+      </div>
+      </header>
       <div class="board"><div id="cells"></div></div>
       <div id="wave">
         <div class="wave-tools">

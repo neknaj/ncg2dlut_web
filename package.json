@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "tsc && node runtime.test.ts",
+    "test": "tsc && node runtime.test.ts && node operations.test.ts",
     "build": "tsc && vite build --base=./ --target=es2022",
     "wat:local": "npm --prefix ../ncg2dlut_wat run build && npm install --no-save --no-audit --no-fund --ignore-scripts ../ncg2dlut_wat",
     "dev": "npm run wat:local && vite --host localhost --port 5173 --strictPort",
