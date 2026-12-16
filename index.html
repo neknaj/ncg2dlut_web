@@ -3,29 +3,63 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>ncg2dlut | 信号伝搬</title>
+  <title>ncg2dlut</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <header><strong>ncg2dlut</strong><a href="https://github.com/neknaj/ncg2dlut_web">GitHub ↗</a></header>
   <main>
-    <h1>信号伝搬</h1>
-    <p>入力を切り替えると、信号が 1 tick に 1 セルずつ右へ進む。</p>
-    <section>
-      <div class="status"><span>8 × 1</span><output id="tick">TICK 0000</output></div>
-      <div class="board">
-        <button id="input" aria-pressed="false">入力<br>LOW</button>
-        <div id="cells"></div>
-        <output id="output">出力<br>LOW</output>
-      </div>
+    <aside>
+      <h1>ncg2dlut</h1>
       <div class="controls">
-        <button id="play">▶ 実行</button>
-        <button id="step">1 tick 進む</button>
-        <button id="reset">リセット</button>
+        <button id="play">run</button><button id="step">step</button><button id="reset">reset</button>
+        <label>delay <input id="delay" type="number" min="1" max="10000" value="50"> ms</label>
+        <output id="tick">tick 0</output>
       </div>
-    </section>
-    <p id="error" role="alert"></p>
+      <h2>cell <span id="selected"></span></h2>
+      <div class="presets">
+        <button id="empty">EMPTY</button><button id="wire">L → R</button>
+        <button id="preset">U L OR → R D</button>
+      </div>
+      <div id="rules"></div>
+      <section class="truth">
+        <h2>真理値表</h2>
+        <div class="axes">↓ 行（左・下）　→ 列（右・上）</div>
+        <div id="matrices"></div>
+      </section>
+      <form id="lut-form">
+        <input id="packed" type="text" aria-label="LUT 2進数 64ビット" required spellcheck="false">
+        <button>適用</button>
+      </form>
+      <section class="test">
+        <div id="probe" class="signal-pad" role="group" aria-label="セル単体テスト"></div>
+        <div>セル単体テスト<br><span>外枠を押して入力</span><br><span>内側に出力</span></div>
+      </section>
+      <p id="error" role="alert"></p>
+    </aside>
+    <div class="workspace">
+      <div class="bar"><form id="size">
+          <label>幅 <input id="width" type="number" min="1" max="128" required value="8"></label>
+          <label>高さ <input id="height" type="number" min="1" max="128" required value="5"></label>
+          <button>適用</button>
+        </form><span class="normal-hint">右クリックで波形を選択</span><span class="pick-hint">外枠が入力・内側が出力</span>
+        <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
+      </div>
+      <div class="board"><div id="cells"></div></div>
+      <div id="wave">
+        <div class="wave-tools">
+          <button id="toggle-wave" aria-expanded="true">波形 ▾</button>
+          <select id="add-wave"></select>
+          <button id="cancel-wave" hidden>選択をやめる</button>
+          <button id="clear-wave">履歴消去</button>
+        </div>
+        <div id="traces"></div>
+      </div>
+    </div>
   </main>
+  <div popover id="signal-menu"></div>
   <script type="module" src="./main.ts"></script>
 </body>
 </html>

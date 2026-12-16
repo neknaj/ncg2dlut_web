@@ -1,29 +1,145 @@
 * { box-sizing: border-box }
-body { margin: 0; background: #101619; color: #eef6f3; font-family: system-ui, sans-serif }
-header, .status, .controls, .board { display: flex; align-items: center; justify-content: space-between }
-header { border-bottom: 1px solid #334043; padding: 20px 6vw; font: 20px monospace }
-a, p, .status { color: #a8bcbd }
-a { font-size: 15px }
-main { width: min(960px, 92vw); margin: 12vh auto }
-h1 { font-size: clamp(28px, 4vw, 46px); margin: 0 }
-section { margin-top: 36px; border: 1px solid #425457; border-radius: 16px; background: #192326; overflow: hidden }
-.status, .controls { padding: 20px; font: 16px monospace }
-#tick { color: #72ebbd }
-.board { padding: 10% 3%; background: radial-gradient(#354346 1px, transparent 1px) 50% 50% / 16px 16px, #121b1e }
-#cells { flex: 1; display: flex }
-#cells span { width: 12.5%; aspect-ratio: 1; display: grid; place-items: center; color: #809497; background: linear-gradient(currentColor,currentColor) center / 100% 3px no-repeat; border: 1px solid #354347 }
-#cells span::after { content: ""; width: 27%; aspect-ratio: 1; border: 3px solid; border-radius: 50%; background: #121b1e }
-#cells .on { color: #72ebbd }
-#cells .on::after { background: currentColor; box-shadow: 0 0 17px #72ebbd80 }
-button, #output { border: 1px solid #53696e; background: #243236; color: inherit; border-radius: 8px; padding: 11px 16px; font: 600 14px system-ui; white-space: pre-line; text-align: center }
-button { cursor: pointer }
-button:hover { border-color: #72ebbd }
-button:disabled { opacity: .45 }
-#input, #output { width: clamp(48px, 10vw, 86px); padding: 10px 0; font-size: 13px }
-#play, #input[aria-pressed=true], #output.on { background: #72ebbd; color: #092d26 }
-.controls { justify-content: flex-start; gap: 8px; flex-wrap: wrap }
-#reset { margin-left: auto }
-@media(max-width: 480px) {
-  .controls { padding: 12px }
-  button { padding: 10px 8px }
+:root { color-scheme: dark; font: 16px "Klee One", serif; background: #000; color: #eee }
+body { margin: 0 }
+main { display: grid; grid-template-columns: 314px minmax(0, 1fr); height: 100dvh }
+aside { background: #0b0b0b; overflow: auto; padding: 6px 10px; border-right: 4px double #444 }
+#matrices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px }
+.test { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 3px 10px; margin-top: 8px }
+#error:empty { display: none }
+h1, h2 { font-size: 18px; font-weight: 600; margin: 0 0 5px }
+h2 { border-top: 1px solid #444; margin-top: 12px; padding-top: 5px }
+.truth h2 { display: inline-block; margin: 8px 8px 0 0; border: none; font-size: 15px }
+button, select, input { border: 1px solid #777; border-radius: 3px; font: 600 15px "Klee One", serif; background: #212121; color: white; padding: 1px 7px; line-height: 1.5 }
+button, select { cursor: pointer }
+button:hover, select:hover { border-color: white; background: #393939 }
+button:disabled { opacity: .36; cursor: default }
+button[aria-pressed=true], #play, .active { background: #045908; color: white }
+button:focus-visible, select:focus-visible { outline: 2px solid #ffa500 }
+input { width: 64px; background: black }
+a { color: #ddd }
+.controls, .presets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center }
+.controls label { white-space: nowrap }
+#delay { width: 54px }
+#tick { font-size: 17px }
+#rules { margin: 10px 0 }
+#rules div { display: grid; grid-template-columns: 21px 86px repeat(4, 1fr); align-items: center; gap: 3px; margin: 4px 0 }
+#rules button, select { padding: 1px 3px }
+#packed, table { font: 15px Consolas, monospace }
+#packed { color: #ffe2a9 }
+.test span { font-size: 14px; color: #52baff }
+.test span + br + span { color: orange }
+#probe { --pitch: 108px; width: var(--pitch); height: var(--pitch); background: #080808; border: 1px solid #333 }
+#probe .in::before { opacity: .24 }
+#probe .out::before { display: none }
+#probe output.out { font-size: 0; cursor: default }
+
+#probe button:is(:hover,:focus-visible) { background: #52baff55 }
+.workspace { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) min(26%, 220px) }
+.bar { padding: 3px 9px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; gap: 8px }
+.bar span { color: #bbb }
+.board { display: flex; overflow: auto; container-type: size }
+#cells { display: grid; --pitch: clamp(36px, min(98cqw / var(--cols), 98cqh / var(--rows)), 110px); margin: auto; grid-template-columns: repeat(var(--cols),var(--pitch)); grid-template-rows: repeat(var(--rows),var(--pitch)) }
+#cells button { padding: 0; white-space: pre-line; border: 1px solid #333; border-radius: 0; background: #080808; font: clamp(10px, calc(var(--pitch) / 4), 15px)/1.2 monospace }
+#cells button:hover { border-color: #888 }
+:is(#cells > button:not(.port), #probe) {
+  position: relative; isolation: isolate; color: white;
+  text-shadow: 0 1px 2px black, 0 0 3px black;
 }
+:is(#cells > button:not(.port), #probe)::before, :is(#cells > button:not(.port), #probe)::after {
+  content: ""; position: absolute; pointer-events: none; z-index: -1;
+  border-style: solid;
+}
+/* Keep the input band outside the output chevrons. */
+:is(#cells > button:not(.port), #probe)::before {
+  inset: 0; border-width: calc(var(--pitch) * .13);
+  color: #52baff; border-color: var(--inputs, transparent);
+}
+:is(#cells > button:not(.port), #probe)::after {
+  inset: 15.5%; border-width: calc(var(--pitch) * .25);
+  color: orange; border-color: var(--outputs, transparent);
+  /* Clip each border side to a chevron pointing toward its neighbor. */
+  clip-path: polygon(
+    50% 50%, 23% 19%, 50% 0%, 77% 19%, 67% 29%, 50% 17%, 33% 29%, 23% 19%,
+    50% 50%, 81% 23%, 100% 50%, 81% 77%, 71% 67%, 83% 50%, 71% 33%, 81% 23%,
+    50% 50%, 77% 81%, 50% 100%, 23% 81%, 33% 71%, 50% 83%, 67% 71%, 77% 81%,
+    50% 50%, 19% 77%, 0% 50%, 19% 23%, 29% 33%, 17% 50%, 29% 67%, 19% 77%
+  );
+}
+#cells button:not(.port)[aria-pressed=true] { outline: 2px solid white; outline-offset: -2px }
+#cells .port { width: max(25px, 58%); height: max(25px, 58%); place-self: center; border-color: #666; color: #6acbff }
+#cells .port[aria-pressed=true] { border-color: #52baff; outline: 4px solid #52baff }
+#cells .port.output { background: orange; color: black }
+#wave { border-top: 4px double #444; min-height: 0 }
+#wave { display: flex; flex-direction: column }
+.wave-tools, .trace { display: flex; align-items: center; gap: 4px; padding: 3px }
+.wave-tools button, .trace button, .trace select { font-size: 14px; padding: 0 5px }
+#traces { overflow: auto; flex: 1 }
+.trace { border-top: 1px solid #252525 }
+.trace canvas { width: 0; min-width: 0; flex: 1 1 0; height: 48px }
+
+.trace output { font: 15px monospace }
+.workspace.collapsed { grid-template-rows: auto minmax(0, 1fr) auto }
+.collapsed #traces, .collapsed .wave-tools button:not(#toggle-wave) { display: none }
+table { border-collapse: collapse; width: 100%; text-align: center }
+.axes { display: inline; font-size: 13px; color: #52baff }
+.truth caption { text-align: left; font: 15px "Klee One", serif; margin: 6px 0 2px }
+.truth th { font: 13px monospace; color: #52baff }
+.truth td { padding: 0; border: 1px solid #333 }
+.truth td button { width: 100%; font: 15px/24px monospace; background: transparent; padding: 0; border: none; color: #aaa }
+.truth td button[aria-pressed=true] { color: orange; background: #482d00 }
+.truth td button.current { outline: 1px solid white; outline-offset: -2px }
+.truth td button:hover { background: #555 }
+#error { color: #ffa500 }
+@media (max-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); height: auto }
+  aside { border: 0; width: min(100%, 600px); justify-self: center }
+  .workspace { grid-area: 1 / 1; height: calc(70vw + 185px); grid-template-rows: auto minmax(0, 1fr) 148px; border-bottom: 1px solid #444 }
+  .workspace.collapsed { height: calc(70vw + 70px) }
+  #cells button { font-size: clamp(9px, 2.5vw, 14px) }
+}
+@media (max-width: 450px) {
+  main { display: flex; flex-direction: column }
+  .workspace { order: -1 }
+  aside { border: 0 }
+  .bar { font-size: 12px }
+}
+#signal-menu { position: fixed; margin: 0; padding: 4px; border: 1px solid #777; background: #111 }
+#signal-menu button { display: block; width: 100%; text-align: left; margin: 2px 0 }
+#size { display: flex; gap: 5px; align-items: center; white-space: nowrap }
+#size input { width: 53px; padding: 0 3px }
+.trace span { flex: 0 0 104px; font-size: 14px }
+th { font: 600 13px "Klee One", serif; padding: 2px 0 }
+@media (max-width: 1100px) { .bar span { display: none } }
+@media (max-width: 420px) { #cells { --pitch: clamp(32px, min(98cqw / var(--cols), 98cqh / var(--rows)), 80px) } }
+.signal-pad { position: relative; --stroke: clamp(2px, calc(var(--pitch) * .05), 5px) }
+#cells .signal-pad > button, #probe > :is(button, output) { padding: 0; position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; border: 0; opacity: .43; cursor: pointer }
+.signal-pad > :is(button, output)::before { content: ""; position: absolute; inset: 0; background: currentColor }
+/* Half the triangle area means scaling its sides by 1 / sqrt(2). */
+.signal-pad { --cut: 14.64466%; --end: calc(100% - var(--cut)) }
+.signal-pad .in { color: #52baff; clip-path: polygon(0 0,100% 0,var(--end) var(--cut),var(--cut) var(--cut)) }
+.signal-pad .out { color: orange; clip-path: polygon(var(--cut) var(--cut),var(--end) var(--cut),50% 50%) }
+.signal-pad:not(.boundary) .in::before { inset: 4% 0 auto; height: var(--stroke); clip-path: polygon(4% 0,96% 0,91% 100%,9% 100%) }
+.signal-pad:not(.boundary) .out::before { inset: 16% 0 auto; height: var(--stroke); clip-path: polygon(16% 0,84% 0,79% 100%,21% 100%) }
+.signal-pad > :nth-child(3), .signal-pad > :nth-child(4) { transform: rotate(90deg) }
+.signal-pad > :nth-child(5), .signal-pad > :nth-child(6) { transform: rotate(180deg) }
+.signal-pad > :nth-child(7), .signal-pad > :nth-child(8) { transform: rotate(270deg) }
+.signal-pad.boundary .in { clip-path: polygon(evenodd, 10% 10%,90% 10%,90% 90%,10% 90%,10% 10%,27% 27%,27% 73%,73% 73%,73% 27%,27% 27%,10% 10%) }
+.signal-pad.boundary .in::before { inset: 19%; background: transparent; border: var(--stroke) solid }
+.signal-pad.boundary .out { clip-path: inset(27%) }
+.signal-pad.boundary .out::before { opacity: .2 }
+#cells .signal-pad button:is(:hover,:focus-visible):enabled { opacity: 1; background: color-mix(in srgb, currentColor 30%, transparent) }
+#cells .signal-pad button:disabled { opacity: .14; cursor: default }
+.trace span { font-size: 13px; flex-basis: 122px }
+#add-wave { width: 124px }
+@media(max-width: 420px) {
+  #add-wave { width: 95px }
+  .wave-tools button { padding-inline: 3px }
+}
+
+#lut-form { margin-top: 12px; display: flex; align-items: center; gap: 4px }
+#packed { flex: 1; min-width: 0; padding: 3px; line-height: 1.3 }
+#packed:invalid { border-color: red }
+#rules input { grid-column: 3 / -1; width: 100%; padding-inline: 2px; font: 12px/1.9 monospace; color: #ffe2a9 }
+#rules input:invalid { border-color: red }
+.bar:has(+ .board .picking) .normal-hint, .pick-hint { display: none }
+@media (min-width: 1101px) { .bar:has(+ .board .picking) .pick-hint { display: inline } }

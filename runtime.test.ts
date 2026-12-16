@@ -1,7 +1,6 @@
-import { createRuntime, type Circuit } from "@neknaj/ncg2dlut-wat";
+import { createCircuit, type Circuit } from "./circuit.ts";
 
-const runtime = await createRuntime();
-const circuit: Circuit = runtime.createCircuit(2, 1);
+const circuit: Circuit = await createCircuit(2, 1);
 for (const x of [1, 2]) circuit.setLut(x, 1, 0x2222222200000000n);
 
 const observed: boolean[] = [];
