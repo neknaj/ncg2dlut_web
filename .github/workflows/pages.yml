@@ -16,16 +16,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          path: ncg2dlut_web
+      - uses: actions/checkout@v6
+        with:
+          repository: neknaj/ncg2dlut_wat
+          ref: 3331b21521f36b7d9a46556aae711fbee5dcb3c0
+          path: ncg2dlut_wat
+      - uses: actions/checkout@v6
+        with:
+          repository: neknaj/ncg2dlut_vcs
+          ref: 6fc24d73ecf5862cfbe3851921a263d5c92b91a7
+          path: ncg2dlut_vcs
       - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+          cache-dependency-path: |
+            ncg2dlut_web/package-lock.json
+            ncg2dlut_wat/package-lock.json
+      - run: rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+      - run: cargo +1.99.1 install wasm-bindgen-cli --version 0.2.129 --locked
+      - run: npm --prefix ncg2dlut_wat ci
+      - run: npm --prefix ncg2dlut_web ci
+      - run: npm --prefix ncg2dlut_web run test:local
+      - run: npm --prefix ncg2dlut_web run build
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: dist
+          path: ncg2dlut_web/dist
   deploy:
     needs: build
     runs-on: ubuntu-latest

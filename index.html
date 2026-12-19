@@ -56,6 +56,7 @@
           <button>適用</button>
         </form><span class="normal-hint">右クリックで波形を選択</span><span class="pick-hint">外枠が入力・内側が出力</span>
         <div class="files">
+          <button id="versions">履歴</button><button id="checkpoint">区切り</button>
           <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bin,application/octet-stream">
           <button id="save">保存</button><button id="share">URLをコピー</button>
           <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
@@ -83,6 +84,26 @@
       </div>
     </div>
   </main>
+  <dialog id="history">
+    <form method="dialog"><button>閉じる</button> ローカル履歴（最新100件）
+      <button type="button" id="bundle">このプロジェクトの全履歴を保存 (.bundle)</button>
+    </form>
+    <fieldset id="receive">
+      <legend>Git Bundle を取り込む</legend>
+      <input type="file" id="incoming" accept=".bundle">
+      <label>ブランチ <select id="ref"></select></label>
+      <select id="strategy" aria-label="取込方法">
+        <option value="new">新規プロジェクト</option>
+        <option value="merge">merge（両方の編集を統合）</option>
+        <option value="rebase">rebase（手元の編集を載せ直す）</option>
+        <option value="override">override（取込先の回路に置換）</option>
+      </select>
+      <button id="apply-bundle" disabled>取り込む</button>
+      <div id="preview" role="status"></div>
+    </fieldset>
+    <p>選択した版を別タブで開く。過去の版を編集すると自動分岐する。</p>
+    <div id="entries"></div>
+  </dialog>
   <div id="paused-warning" role="status" hidden>シミュレーション停止中<br>入力は step または run で伝搬します</div>
   <div popover id="signal-menu"></div>
   <script type="module" src="./main.ts"></script>

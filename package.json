@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "vcs:build": "npm --prefix ../ncg2dlut_vcs run build",
+    "pretest": "npm run vcs:build",
+    "prebuild": "npm run vcs:build",
+    "predev": "npm run vcs:build",
     "test": "tsc && node runtime.test.ts && node operations.test.ts",
     "build": "tsc && vite build --base=./ --target=es2022",
     "wat:local": "npm --prefix ../ncg2dlut_wat run build && npm install --no-save --no-audit --no-fund --ignore-scripts ../ncg2dlut_wat",

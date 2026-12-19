@@ -150,6 +150,10 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 .tools button, .files button { font-size: 14px; padding: 0 5px }
 #range { min-width: 4ch; color: #bbb; font-family: monospace }
 #notice { color: #ffe2a9 }
+#history { background: #111; color: white; border: 1px solid #777; max-height: 75vh }
+#entries a { display: block; padding: 5px; border-top: 1px solid #444; overflow-wrap: anywhere }
+#entries a[aria-current] { color: orange }
+.files { flex-wrap: wrap }
 #paused-warning {
   position: fixed; z-index: 2; pointer-events: none;
   max-width: calc(100vw - 16px); padding: 5px 10px;

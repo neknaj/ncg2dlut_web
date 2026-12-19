@@ -1,4 +1,5 @@
 import { showSignals } from "./signals.ts";
+import { workspace, versions, key, exportProject } from "./history.ts";
 import { createCircuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
 import { setupEditor, layout, fromLut, type Rule } from "./editor.ts";
@@ -35,6 +36,10 @@ function warnPaused(port: HTMLElement) {
 }
 let dispose: (() => void) | undefined;
 let refreshLink: (() => void) | undefined;
+let persist = workspace(null, report);
+const params = () => new URLSearchParams(location.hash.slice(1));
+const checkpoint = document.querySelector<HTMLButtonElement>("#checkpoint")!;
+checkpoint.disabled = true;
 let noticeTimer: number;
 
 function report(text: string) {
@@ -157,17 +162,28 @@ async function start(width: number, height: number,
     if (historyStack.length > 32) historyStack.shift();
     undo.disabled = false;
   }
-  function syncLink() {
+  function syncLink(label = "") {
     const id = ++revision;
     const oldHash = location.hash;
     share.disabled = true;
-    fragment(binary.encode(snapshot())).then(hash => {
+    const bytes = binary.encode(snapshot());
+    const saved = persist(bytes, label).catch(() => {
+      report("履歴を保存できません。URLまたはファイルで保存してください");
+      return null;
+    });
+    Promise.all([fragment(bytes), saved]).then(([hash, local]) => {
       if (id !== revision || oldHash !== location.hash) return;
-      history.replaceState(null, "", hash);
+      history.replaceState(null, "", local ? "#l=" + local + "&" + hash.slice(1) : hash);
       share.disabled = false;
+      checkpoint.disabled = !local;
+      if (label && local) report("履歴に記録しました");
     }).catch(error => { if (id === revision) fail(error); });
   }
   refreshLink = syncLink;
+  checkpoint.onclick = () => {
+    const label = prompt("この版のメモ")?.trim();
+    if (label) syncLink(label);
+  };
   const editor = setupEditor(cells, width, lutApi, configs, (index, lut) => {
     remember();
     circuit.setLut(index % width + 1, Math.floor(index / width) + 1, lut);
@@ -281,13 +297,15 @@ async function open(source?: File) {
   try {
     if (source && source.size > maxBytes) throw new Error("ファイルが大きすぎる");
     const [, binary] = await api;
-    const bytes = source ? new Uint8Array(await source.arrayBuffer()) : await unpack(location.hash);
+    const query = params();
+    const bytes = source ? new Uint8Array(await source.arrayBuffer()) : await unpack("#c=" + query.get("c"));
     const design = binary.decode(bytes);
     if (id !== revision) return;
     if (source && refreshLink && !confirm("現在の回路を読み込んだ回路に置き換えますか？")) {
       refreshLink();
       return;
     }
+    persist = workspace(source ? null : query.get("l"), report);
     await start(design.width, design.height, undefined, design);
   } catch (error) {
     if (id !== revision) return;
@@ -303,7 +321,42 @@ file.onchange = () => {
   if (source) void open(source);
 };
 window.addEventListener("hashchange", () => {
-  if (location.hash.startsWith("#c=")) void open();
+  if (params().has("c")) void open();
 });
 share.disabled = true;
-(location.hash.startsWith("#c=") ? open() : start(8, 5)).catch(fail);
+const download = document.querySelector<HTMLButtonElement>("#bundle")!;
+let receiving: Promise<void> | undefined;
+download.onclick = async () => {
+  download.disabled = true;
+  try {
+    const data = await exportProject(params().get("l")!);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));
+    link.download = "circuit.bundle";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  } catch (error) { window.alert(String(error)); }
+  finally { download.disabled = false; }
+};
+document.querySelector<HTMLButtonElement>("#versions")!.onclick = async () => {
+  try {
+    const entries = document.querySelector("#entries")!;
+    const links = await Promise.all((await versions()).map(async item => {
+      const a = document.createElement("a");
+      a.textContent = [new Date(item.time).toLocaleString(), item.repo.slice(0,6),
+        item.change.slice(0,6), item.message || "自動保存"].join("  ");
+      a.href = "#l=" + key(item) + "&" + (await fragment(new Uint8Array(item.bytes))).slice(1);
+      a.target = "_blank";
+      a.rel = "noopener";
+      if (params().get("l") === key(item)) a.setAttribute("aria-current", "page");
+      return a;
+    }));
+    entries.replaceChildren(...links);
+    download.disabled = share.disabled || !params().has("l");
+    document.querySelector<HTMLDialogElement>("#history")!.showModal();
+    receiving ??= Promise.all([api, import("./receive.ts")]).then(([[, codec], ui]) =>
+      ui.setupReceive(codec, () => !share.disabled));
+    await receiving;
+  } catch (error) { fail(error); }
+};
+(params().has("c") ? open() : start(8, 5)).catch(fail);
