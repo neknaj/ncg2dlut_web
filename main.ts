@@ -90,6 +90,7 @@ async function start(width: number, height: number,
       const entry = { button, side, index, high: false };
       ports.push(entry);
       button.className = "port";
+      button.textContent = String(index);
       button.setAttribute("aria-label", side + " " + index);
       button.onclick = () => {
         entry.high = !entry.high;
@@ -100,17 +101,20 @@ async function start(width: number, height: number,
     }
   }
 
+  const previousPorts = new Int8Array(ports.length).fill(-1);
   const previousSignals = new Int16Array(cells.length).fill(-1);
 
   const waves = setupWaves(ports, cells, circuit);
 
   function render() {
     tick.textContent = "tick " + ticks;
-    ports.forEach(({ button, side, index, high }) => {
+    ports.forEach(({ button, side, index, high }, i) => {
       const output = circuit.getOutput(side, index);
+      const flags = Number(high) * 2 + Number(output);
+      if (previousPorts[i] === flags) return;
+      previousPorts[i] = flags;
       button.setAttribute("aria-pressed", String(high));
       button.classList.toggle("output", output);
-      button.textContent = index.toString();
       button.title = side + " " + index + "  in:" + Number(high) + " out:" + Number(output);
     });
     cells.forEach((cell, i) => {

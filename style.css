@@ -20,7 +20,9 @@ a { color: #ddd }
 .controls, .presets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center }
 .controls label { white-space: nowrap }
 #delay { width: 54px }
-#tick { font-size: 17px }
+/* Isolate changing counters so text updates do not relayout the circuit grid. */
+.tick-slot { position: relative; width: 13ch; height: 1.5em; font: 17px monospace }
+#tick { position: absolute; inset: 0; contain: strict; white-space: nowrap; line-height: 1.5 }
 #rules { margin: 10px 0 }
 #rules div { display: grid; grid-template-columns: 21px 86px repeat(4, 1fr); align-items: center; gap: 3px; margin: 4px 0 }
 #rules button, select { padding: 1px 3px }
@@ -77,7 +79,8 @@ a { color: #ddd }
 .trace { border-top: 1px solid #252525 }
 .trace canvas { width: 0; min-width: 0; flex: 1 1 0; height: 48px }
 
-.trace output { font: 15px monospace }
+.wave-slot { position: relative; width: 1ch; height: 1.5em; font: 15px monospace }
+.wave-slot output { position: absolute; inset: 0; contain: strict; line-height: 1.5 }
 .workspace.collapsed { grid-template-rows: auto minmax(0, 1fr) auto }
 .collapsed #traces, .collapsed .wave-tools button:not(#toggle-wave) { display: none }
 table { border-collapse: collapse; width: 100%; text-align: center }

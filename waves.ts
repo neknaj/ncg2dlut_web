@@ -14,14 +14,21 @@ export function setupWaves(ports: Port[], cells: HTMLButtonElement[], circuit: C
   let lastTick = -1;
   traces.replaceChildren();
 
+  // Reading clientWidth after updating the board forces synchronous layout.
+  const widths = new WeakMap<Element, number>();
+  const observer = new ResizeObserver(entries => {
+    for (const entry of entries) widths.set(entry.target, entry.contentRect.width);
+    redraw();
+  });
+
   function draw(signal: Signal, row: HTMLElement, history: number[]) {
     const canvas = row.querySelector("canvas")!;
-    const width = canvas.clientWidth;
+    const width = widths.get(canvas);
     if (!width) return;
     const color = signal.input ? "#00adff" : "#ffa500";
     const value = row.querySelector("output")!;
-    value.value = String(history.at(-1) ?? "–");
-    value.style.color = color;
+    const latest = String(history.at(-1) ?? "–");
+    if (value.value !== latest) value.value = latest;
     const scale = window.devicePixelRatio;
     if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(48 * scale)) {
       canvas.width = Math.round(width * scale);
@@ -56,7 +63,11 @@ export function setupWaves(ports: Port[], cells: HTMLButtonElement[], circuit: C
   }
 
   function remove(label: string) {
-    active.get(label)?.row.remove();
+    const row = active.get(label)?.row;
+    if (row) {
+      observer.unobserve(row.querySelector("canvas")!);
+      row.remove();
+    }
     active.delete(label);
   }
 
@@ -73,7 +84,11 @@ export function setupWaves(ports: Port[], cells: HTMLButtonElement[], circuit: C
     row.className = "trace";
     const label = row.appendChild(document.createElement("span"));
     label.textContent = signal.label;
-    row.append(document.createElement("output"), document.createElement("canvas"));
+    const slot = row.appendChild(document.createElement("div"));
+    slot.className = "wave-slot";
+    const value = slot.appendChild(document.createElement("output"));
+    value.style.color = signal.input ? "#00adff" : "#ffa500";
+    observer.observe(row.appendChild(document.createElement("canvas")));
     const button = row.appendChild(document.createElement("button"));
     button.textContent = "×";
     button.setAttribute("aria-label", signal.label + " を削除");
@@ -208,8 +223,6 @@ export function setupWaves(ports: Port[], cells: HTMLButtonElement[], circuit: C
     redraw();
   }
   document.querySelector<HTMLButtonElement>("#clear-wave")!.onclick = clear;
-  const observer = new ResizeObserver(redraw);
-  observer.observe(traces);
   const middle = Math.ceil(circuit.height / 2);
   for (const signal of boundary) {
     if (signal.label === "左" + middle + " 入力" || signal.label === "右" + middle + " 出力") append(signal);
