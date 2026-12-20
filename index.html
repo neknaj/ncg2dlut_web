@@ -51,12 +51,12 @@
     <div class="workspace">
       <header>
       <div class="bar"><form id="size">
-          <label>幅 <input id="width" type="number" min="1" max="128" required value="8"></label>
-          <label>高さ <input id="height" type="number" min="1" max="128" required value="5"></label>
+          <label>幅 <input id="width" type="number" min="1" max="4096" required value="8"></label>
+          <label>高さ <input id="height" type="number" min="1" max="4096" required value="5"></label>
           <button>適用</button>
         </form><span class="normal-hint">右クリックで波形を選択</span><span class="pick-hint">外枠が入力・内側が出力</span>
         <div class="files">
-          <button id="versions">履歴</button><button id="checkpoint">区切り</button>
+          <button id="overview">全体</button><button id="versions">履歴</button><button id="checkpoint">区切り</button>
           <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bin,application/octet-stream">
           <button id="save">保存</button><button id="share">URLをコピー</button>
           <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>

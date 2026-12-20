@@ -29,6 +29,15 @@ function read<T>(request: IDBRequest<T>) {
   });
 }
 
+export async function localBytes(local: string | null) {
+  if (local) {
+    const db = await database;
+    const item: Revision | undefined = await read(db.transaction("versions").objectStore("versions").get(local.split(".")[2] ?? ""));
+    if (item && key(item) === local) return item.bytes;
+  }
+  throw new Error("このブラウザーに該当する回路履歴がありません");
+}
+
 export async function versions() {
   const db = await database;
   return new Promise<Revision[]>((resolve, reject) => {

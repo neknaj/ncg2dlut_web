@@ -1,4 +1,4 @@
-import { createBinary, fragment, maxBytes, unpack } from "./binary.ts";
+import { address, createBinary, fragment, maxBytes, unpack } from "./binary.ts";
 import { createTools } from "./selection.ts";
 import { fromLut } from "./editor.ts";
 import { loadLut, L, U, R, D } from "@neknaj/ncg2dlut-wat";
@@ -24,7 +24,14 @@ await rejects(() => format.decode(one.slice(0, 71)), "short");
 await rejects(() => format.decode(new Uint8Array([...one, 0])), "extra byte");
 await rejects(() => unpack("#c=r.!"), "alphabet");
 const oversized = await fragment(new Uint8Array(maxBytes + 1));
-await rejects(() => unpack(oversized), "expansion limit");
+check(oversized === "", "skip oversized URL");
+check(address("repo.change.rev", oversized) === "#l=repo.change.rev", "local only");
+check(address(null, oversized) === "", "clear stale URL");
+const bomb = await new Response(new Blob([new Uint8Array(maxBytes + 1)]).stream()
+  .pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
+await rejects(() => unpack("#c=z." + btoa(String.fromCharCode(...new Uint8Array(bomb))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")), "expansion limit");
+const big = {width: 484, height: 489, luts: Array<bigint>(484 * 489).fill(7n)};
+check(format.decode(format.encode(big)).luts.at(-1) === 7n, "large ALU file");
 
 const api = await loadLut();
 const wire = api.composeLut({ right: L });

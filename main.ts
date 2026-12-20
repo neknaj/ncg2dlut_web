@@ -1,9 +1,10 @@
+import { Cells } from "./viewport.ts";
 import { showSignals } from "./signals.ts";
-import { workspace, versions, key, exportProject } from "./history.ts";
+import { workspace, localBytes, versions, key, exportProject } from "./history.ts";
 import { createCircuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
 import { setupEditor, layout, fromLut, type Rule } from "./editor.ts";
-import { createBinary, fragment, maxBytes, unpack, type Design } from "./binary.ts";
+import { createBinary, fragment, address, fileLimit, maxCells, unpack, type Design } from "./binary.ts";
 import { createTools, selectRange } from "./selection.ts";
 import { loadLut } from "@neknaj/ncg2dlut-wat";
 
@@ -14,6 +15,7 @@ const share = document.querySelector<HTMLButtonElement>("#share")!;
 const file = document.querySelector<HTMLInputElement>("#file")!;
 const undo = document.querySelector<HTMLButtonElement>("#undo")!;
 const api = Promise.all([loadLut(), createBinary(), createTools()]);
+let synced = false;
 let revision = 0;
 let running = true;
 const warning = document.querySelector<HTMLElement>("#paused-warning")!;
@@ -57,7 +59,11 @@ async function start(width: number, height: number,
   const token = ++revision;
   const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height), api]);
   if (token !== revision) return;
-  const configs = restored ? restored.luts.map(lut => fromLut(lut, lutApi)) : layout(width, height, previous);
+  const cache = new Map<bigint, Rule[]>();
+  const configs = restored ? restored.luts.map(lut => {
+    if (!cache.has(lut)) cache.set(lut, fromLut(lut, lutApi));
+    return cache.get(lut)!;
+  }) : layout(width, height, previous);
   dispose?.();
   form.querySelector<HTMLInputElement>("#width")!.valueAsNumber = width;
   form.querySelector<HTMLInputElement>("#height")!.valueAsNumber = height;
@@ -69,22 +75,19 @@ async function start(width: number, height: number,
   const step = document.querySelector<HTMLButtonElement>("#step")!;
   const delay = document.querySelector<HTMLInputElement>("#delay")!;
   const tick = document.querySelector("#tick")!;
-  const cells: HTMLButtonElement[] = [];
+  const cells = new Cells();
   const ports: { button: HTMLButtonElement; side: Side; index: number; high: boolean }[] = [];
   let ticks = 0;
   let timer: number | undefined;
 
   for (let y = 0; y <= height + 1; y++) {
-    for (let x = 0; x <= width + 1; x++) {
+    for (let x = 0; x <= width + 1; x += y > 0 && y <= height ? width + 1 : 1) {
       const edgeX = x === 0 || x === width + 1;
       const edgeY = y === 0 || y === height + 1;
       if (edgeX && edgeY) continue;
       const button = board.appendChild(document.createElement("button"));
       button.style.gridArea = (y + 1) + " / " + (x + 1);
-      if (!edgeX && !edgeY) {
-        cells.push(button);
-        continue;
-      }
+
       const side: Side = x === 0 ? "left" : x > width ? "right" : y === 0 ? "up" : "down";
       const index = edgeX ? y : x;
       const entry = { button, side, index, high: false };
@@ -102,7 +105,7 @@ async function start(width: number, height: number,
   }
 
   const previousPorts = new Int8Array(ports.length).fill(-1);
-  const previousSignals = new Int16Array(cells.length).fill(-1);
+  const previousSignals = new Int16Array(width * height).fill(-1);
 
   const waves = setupWaves(ports, cells, circuit);
 
@@ -117,6 +120,7 @@ async function start(width: number, height: number,
       button.classList.toggle("output", output);
       button.title = side + " " + index + "  in:" + Number(high) + " out:" + Number(output);
     });
+    cells.draw();
     cells.forEach((cell, i) => {
       const x = i % width + 1;
       const y = Math.floor(i / width) + 1;
@@ -154,31 +158,34 @@ async function start(width: number, height: number,
     step.disabled = true;
   }
 
-  dispose = () => { hideWarning(); stop(); waves.dispose(); };
+  dispose = () => { hideWarning(); stop(); cells.dispose(); waves.dispose(); };
   function snapshot(): Design {
-    const luts = cells.map((_, i) => circuit.getLut(i % width + 1, Math.floor(i / width) + 1));
+    const luts = configs.map((_, i) => circuit.getLut(i % width + 1, Math.floor(i / width) + 1));
     return { width, height, luts };
   }
   const historyStack: bigint[][] = [];
   undo.disabled = true;
   function remember() {
     historyStack.push(snapshot().luts);
-    if (historyStack.length > 32) historyStack.shift();
+    if (historyStack.length > Math.min(32, Math.ceil(4194304 / configs.length))) historyStack.shift();
     undo.disabled = false;
   }
   function syncLink(label = "") {
     const id = ++revision;
     const oldHash = location.hash;
+    synced = false;
     share.disabled = true;
     const bytes = binary.encode(snapshot());
     const saved = persist(bytes, label).catch(() => {
-      report("履歴を保存できません。URLまたはファイルで保存してください");
+      report("履歴を保存できません。ファイルで保存してください");
       return null;
     });
     Promise.all([fragment(bytes), saved]).then(([hash, local]) => {
       if (id !== revision || oldHash !== location.hash) return;
-      history.replaceState(null, "", local ? "#l=" + local + "&" + hash.slice(1) : hash);
-      share.disabled = false;
+      history.replaceState(null, "", address(local, hash) || location.pathname + location.search);
+      synced = true;
+      share.disabled = !hash;
+      share.title = hash ? "" : "大きな回路は .ncg2dlut または Bundle で共有";
       checkpoint.disabled = !local;
       if (label && local) report("履歴に記録しました");
     }).catch(error => { if (id === revision) fail(error); });
@@ -195,7 +202,7 @@ async function start(width: number, height: number,
     syncLink();
   });
   const lutAt = editor.currentLut;
-  cells.forEach((_, i) => circuit.setLut(i % width + 1, Math.floor(i / width) + 1, lutAt(i)));
+  configs.forEach((_, i) => circuit.setLut(i % width + 1, Math.floor(i / width) + 1, restored?.luts[i] ?? lutAt(i)));
   function replace(luts: bigint[]) {
     luts.forEach((value, i) => {
       const x = i % width + 1, y = Math.floor(i / width) + 1;
@@ -268,8 +275,8 @@ async function start(width: number, height: number,
     const newHeight = h.valueAsNumber;
     message.textContent = "";
     if (width === newWidth && height === newHeight) return;
-    if (newWidth * newHeight > 4096) {
-      message.textContent = "表示できるのは 4096 セルまで";
+    if (newWidth * newHeight > maxCells) {
+      message.textContent = "表示できるのは 1048576 セルまで";
       return;
     }
     const lost = configs.some((_, i) =>
@@ -291,6 +298,8 @@ async function start(width: number, height: number,
       button.disabled = false;
     }
   };
+  cells.bind((_, i) => { previousSignals[i] = -1; });
+  cells.mount(board, circuit, render);
   render();
   syncLink();
   if (running) run();
@@ -299,10 +308,11 @@ async function start(width: number, height: number,
 async function open(source?: File) {
   const id = ++revision;
   try {
-    if (source && source.size > maxBytes) throw new Error("ファイルが大きすぎる");
+    if (source && source.size > fileLimit) throw new Error("回路は1048576セルまで");
     const [, binary] = await api;
     const query = params();
-    const bytes = source ? new Uint8Array(await source.arrayBuffer()) : await unpack("#c=" + query.get("c"));
+    const bytes = source ? new Uint8Array(await source.arrayBuffer())
+      : query.has("c") ? await unpack("#c=" + query.get("c")) : await localBytes(query.get("l"));
     const design = binary.decode(bytes);
     if (id !== revision) return;
     if (source && refreshLink && !confirm("現在の回路を読み込んだ回路に置き換えますか？")) {
@@ -325,7 +335,7 @@ file.onchange = () => {
   if (source) void open(source);
 };
 window.addEventListener("hashchange", () => {
-  if (params().has("c")) void open();
+  if ((params().has("c") || params().has("l"))) void open();
 });
 share.disabled = true;
 const download = document.querySelector<HTMLButtonElement>("#bundle")!;
@@ -349,18 +359,18 @@ document.querySelector<HTMLButtonElement>("#versions")!.onclick = async () => {
       const a = document.createElement("a");
       a.textContent = [new Date(item.time).toLocaleString(), item.repo.slice(0,6),
         item.change.slice(0,6), item.message || "自動保存"].join("  ");
-      a.href = "#l=" + key(item) + "&" + (await fragment(new Uint8Array(item.bytes))).slice(1);
+      a.href = address(key(item), await fragment(new Uint8Array(item.bytes)));
       a.target = "_blank";
       a.rel = "noopener";
       if (params().get("l") === key(item)) a.setAttribute("aria-current", "page");
       return a;
     }));
     entries.replaceChildren(...links);
-    download.disabled = share.disabled || !params().has("l");
+    download.disabled = !synced || !params().has("l");
     document.querySelector<HTMLDialogElement>("#history")!.showModal();
     receiving ??= Promise.all([api, import("./receive.ts")]).then(([[, codec], ui]) =>
-      ui.setupReceive(codec, () => !share.disabled));
+      ui.setupReceive(codec, () => synced));
     await receiving;
   } catch (error) { fail(error); }
 };
-(params().has("c") ? open() : start(8, 5)).catch(fail);
+((params().has("c") || params().has("l")) ? open() : start(8, 5)).catch(fail);

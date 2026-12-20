@@ -1,5 +1,5 @@
 import { appendProject, key, projectRows } from "./history.ts";
-import { fragment, type createBinary } from "./binary.ts";
+import { address, fragment, type createBinary } from "./binary.ts";
 import { importBundle } from "../ncg2dlut_vcs/import.ts";
 import { importDag, integrate } from "../ncg2dlut_vcs/integrate.ts";
 
@@ -72,7 +72,7 @@ export function setupReceive(codec: Awaited<ReturnType<typeof createBinary>>, sa
       const item = added.find(r => r.id === head) ?? rows.find(r => r.id === head);
       if (!item) throw new Error("統合結果がありません");
       const board = codec.decode(item.bytes);
-      const next = "#l=" + key(item) + "&" + (await fragment(new Uint8Array(item.bytes))).slice(1);
+      const next = address(key(item), await fragment(new Uint8Array(item.bytes)));
       if (hash !== location.hash || !saved() || !dialog.open) throw new Error("画面が変わったため取込を中止しました");
       if (!confirm(strategy.selectedOptions[0].text + " / " + ref.selectedOptions[0].text +
           "\n" + board.width + "×" + board.height + "、追加する版 " + added.length + " 件\nこの結果を保存して開きますか？")) return;

@@ -1,15 +1,15 @@
 import { loadEdit, Transform } from "@neknaj/ncg2dlut-wat";
-import type { Design } from "./binary.ts";
+import { maxCells, type Design } from "./binary.ts";
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Operation = "copy" | "cut" | "paste" | "clear" | "fill" | "rotate90" | "rotate270" | "flipX" | "flipY";
 
 export async function createTools() {
-  // Three disjoint 4096-LUT areas for the grid, clipboard and transformed selection.
-  const memory = new WebAssembly.Memory({ initial: 2 });
+  // Three disjoint equal areas for the grid, clipboard and transformed selection.
+  const memory = new WebAssembly.Memory({ initial: 24 * maxCells / 65536 });
   const edit = await loadEdit(memory);
   const words = new BigUint64Array(memory.buffer);
-  const clip = 4096 * 8, scratch = clip * 2;
+  const clip = maxCells * 8, scratch = clip * 2;
   let cw = 0, ch = 0;
   function perform(design: Design, rect: Rect, op: Operation) {
     const { width, height, luts } = design;
@@ -43,7 +43,7 @@ export async function createTools() {
   return { perform };
 }
 
-export function selectRange(cells: HTMLButtonElement[], width: number, initial: number,
+export function selectRange(cells: import("./viewport.ts").Cells, width: number, initial: number,
     select: (index: number) => void, perform: (rect: Rect, op: Operation) => Rect) {
   let anchor = initial;
   let rect: Rect;
@@ -57,14 +57,16 @@ export function selectRange(cells: HTMLButtonElement[], width: number, initial: 
     const y1 = Math.floor(first / width), y2 = Math.floor(last / width);
     rect = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x1 - x2) + 1, h: Math.abs(y1 - y2) + 1 };
     status.textContent = rect.w + "×" + rect.h;
-    cells.forEach((cell, i) => {
+    cells.forEach(highlight);
+  }
+  function highlight(cell: HTMLButtonElement, i: number) {
       const x = i % width - rect.x, y = Math.floor(i / width) - rect.y;
-      cell.classList.toggle("range", first !== last && x >= 0 && x < rect.w && y >= 0 && y < rect.h);
-    });
+      cell.classList.toggle("range", (rect.w > 1 || rect.h > 1) && x >= 0 && x < rect.w && y >= 0 && y < rect.h);
   }
   mark(initial);
   let dragging = false;
-  cells.forEach((cell, i) => {
+  cells.bind((cell, i) => {
+    highlight(cell, i);
     cell.onmousedown = e => {
       if (e.button !== 0) return;
       dragging = true;

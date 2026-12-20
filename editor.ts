@@ -90,7 +90,7 @@ export function update(rules: readonly Rule[], edit: Edit): Rule[] {
   });
 }
 
-export function setupEditor(cells: HTMLButtonElement[], width: number,
+export function setupEditor(cells: import("./viewport.ts").Cells, width: number,
     lutApi: Awaited<ReturnType<typeof loadLut>>, configs: Rule[][],
     apply: (i: number, lut: bigint) => void) {
   const { composeLut, lookup } = lutApi;
@@ -98,7 +98,7 @@ export function setupEditor(cells: HTMLButtonElement[], width: number,
   const probe = document.querySelector<HTMLElement>("#probe")!;
   form.replaceChildren();
   probe.replaceChildren();
-  let selected = Math.min(width * 2, cells.length - width);
+  let selected = Math.min(width * 2, configs.length - width);
   let testInput = 0;
 
   function currentLut(index = selected) {
@@ -217,13 +217,16 @@ export function setupEditor(cells: HTMLButtonElement[], width: number,
     const gates = rules.filter(r => evaluate(r) !== LOW);
     const gateNames = [...new Set(gates.map(r => r.gate))];
     const directions = rules.map((r, d) => evaluate(r) === LOW ? "" : arrows[d]).join("");
-    cells[i].textContent = (gateNames.length > 1 ? "LUT" : gateNames[0] ?? "") + "\n" + directions;
+    const cell = cells.get(i);
+    if (!cell) return;
+    cell.textContent = (gateNames.length > 1 ? "LUT" : gateNames[0] ?? "") + "\n" + directions;
   }
 
   document.querySelector<HTMLButtonElement>("#empty")!.onclick = () => {
     dispatch({ type: "replace", rules: labels.map(empty) });
   };
-  cells.forEach((cell, i) => {
+  cells.bind((cell, i) => {
+    cell.setAttribute("aria-pressed", String(i === selected));
     updateLabel(i);
     cell.setAttribute("aria-label", "セル " + (i + 1));
   });

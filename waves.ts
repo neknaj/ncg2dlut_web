@@ -4,7 +4,7 @@ const names = { up: "上", right: "右", down: "下", left: "左" };
 type Signal = { label: string; input: boolean; read(): number };
 type Port = { button: HTMLButtonElement; side: Side; index: number; high: boolean };
 
-export function setupWaves(ports: Port[], cells: HTMLButtonElement[], circuit: Circuit) {
+export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, circuit: Circuit) {
   const traces = document.querySelector<HTMLElement>("#traces")!;
   const workspace = document.querySelector(".workspace")!;
   const toggle = document.querySelector<HTMLButtonElement>("#toggle-wave")!;
@@ -133,7 +133,8 @@ export function setupWaves(ports: Port[], cells: HTMLButtonElement[], circuit: C
   });
 
   const directions = ["up", "right", "down", "left"] as const;
-  cells.forEach((button, i) => {
+  cells.onRemove = button => sources.delete(button);
+  cells.bind((button, i) => {
     const x = i % circuit.width + 1;
     const y = Math.floor(i / circuit.width) + 1;
     bind(button, () => directions.flatMap((dir, bit) => {

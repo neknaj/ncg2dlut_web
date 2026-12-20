@@ -170,3 +170,4 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
   .workspace { height: calc(70vw + 285px) }
   .workspace.collapsed { height: calc(70vw + 165px) }
 }
+.board > canvas { margin: auto; width: min(98cqw, 98cqh * var(--aspect)); image-rendering: pixelated; cursor: zoom-in }
