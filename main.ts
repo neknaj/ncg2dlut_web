@@ -79,6 +79,7 @@ async function start(width: number, height: number,
   const ports: { button: HTMLButtonElement; side: Side; index: number; high: boolean }[] = [];
   let ticks = 0;
   let timer: number | undefined;
+  let frame: number | undefined;
 
   for (let y = 0; y <= height + 1; y++) {
     for (let x = 0; x <= width + 1; x += y > 0 && y <= height ? width + 1 : 1) {
@@ -142,6 +143,8 @@ async function start(width: number, height: number,
   }
 
   function stop() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
     window.clearInterval(timer);
     timer = undefined;
     play.textContent = "run";
@@ -151,9 +154,23 @@ async function start(width: number, height: number,
   function run() {
     hideWarning();
     stop();
-    const interval = Math.max(1, Math.min(10000, delay.valueAsNumber || Number(delay.defaultValue)));
+    const interval = Math.max(0, Math.min(10000, Math.round(delay.valueAsNumber) || 0));
     delay.valueAsNumber = interval;
-    timer = window.setInterval(advance, interval);
+    if (interval === 0) {
+      const batch = () => {
+        const until = performance.now() + 4;
+        // Keep every sample but paint only once. render() records the last tick.
+        for (let i = 1; i < 256 && performance.now() < until; i++) {
+          circuit.step();
+          waves.record(++ticks, false);
+        }
+        advance();
+        frame = requestAnimationFrame(batch);
+      };
+      frame = requestAnimationFrame(batch);
+    } else {
+      timer = window.setInterval(advance, interval);
+    }
     play.textContent = "stop";
     step.disabled = true;
   }
@@ -258,7 +275,7 @@ async function start(width: number, height: number,
     if (running) run();
     else stop();
   };
-  delay.onchange = () => { if (timer !== undefined) run(); };
+  delay.onchange = () => { if (running) run(); };
   document.querySelector<HTMLButtonElement>("#reset")!.onclick = () => {
     hideWarning();
     circuit.reset();

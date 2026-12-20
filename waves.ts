@@ -236,14 +236,14 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       observer.disconnect();
       menu.hidePopover();
     },
-    record(tick: number) {
+    record(tick: number, paint = true) {
       for (const { signal, samples } of active.values()) {
         if (tick === lastTick) samples.pop();
         samples.push(signal.read());
         if (samples.length > 512) samples.shift();
       }
       lastTick = tick;
-      redraw();
+      if (paint) redraw();
     },
   };
 }
