@@ -1,14 +1,18 @@
-// Keep the exact value in the output's canvas fallback for non-visual clients.
-// A changing Text node in the layout tree invalidates layout on every frame.
 export function readout(output: HTMLOutputElement, color: string, counter = false) {
+  return canvasReadout(output, color, counter ? 16 : 15, counter ? 120 : 10, "right");
+}
+
+// Keep the exact value in the canvas fallback for non-visual clients.
+// A changing Text node in the layout tree invalidates layout on every frame.
+export function canvasReadout(output: HTMLElement, color: string, font: number, width: number, align: "left" | "right") {
   const canvas = document.createElement("canvas");
   const text = document.createTextNode("");
   canvas.append(text);
   output.replaceChildren(canvas);
   const ctx = canvas.getContext("2d")!;
-  const font = counter ? 16 : 15;
-  const width = counter ? 120 : 10;
-  canvas.style.cssText = "display:block;width:" + width + "px;height:100%;margin-left:auto;max-width:100%";
+  const height = font * 1.5;
+  canvas.style.cssText = "display:block;width:" + width + "px;height:" + height + "px;max-width:100%";
+  if (align === "right") canvas.style.marginLeft = "auto";
   let scale = 0;
   return (value: string, plain = false) => {
     if (plain) {
@@ -26,14 +30,14 @@ export function readout(output: HTMLOutputElement, color: string, counter = fals
     if (scale !== devicePixelRatio) {
       scale = devicePixelRatio;
       canvas.width = Math.ceil(width * scale);
-      canvas.height = Math.ceil(font * 1.5 * scale);
+      canvas.height = Math.ceil(height * scale);
       ctx.scale(scale, scale);
       ctx.fillStyle = color;
-      ctx.textAlign = "right";
+      ctx.textAlign = align;
       ctx.font = font + "px monospace";
     }
     text.data = value;
-    ctx.clearRect(0,0,width,font * 1.5);
-    ctx.fillText(value, width, font * 1.08, width);
+    ctx.clearRect(0,0,width,height);
+    ctx.fillText(value, align === "right" ? width : 0, font * 1.08, width);
   };
 }

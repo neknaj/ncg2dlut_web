@@ -1,6 +1,6 @@
 import type { Circuit } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
-import { readout } from "./readout.ts";
+import { canvasReadout, readout } from "./readout.ts";
 import { setupDecoder } from "./decode.ts";
 import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
 import { portConnections, type Port } from "./ports.ts";
@@ -52,7 +52,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   let followed = new Set<string>();
   let lastTick = -1;
   traces.replaceChildren();
-  const axes: {canvas: HTMLCanvasElement; time: HTMLElement; key: string}[] = [];
+  const axes: {canvas: HTMLCanvasElement; show: ReturnType<typeof canvasReadout>; key: string}[] = [];
   let cursor: number | undefined;
 
   // Reading clientWidth after updating the board forces synchronous layout.
@@ -72,17 +72,20 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const columns = Math.min(Math.ceil(active.size / groupSize), capacity);
     if (columns !== axes.length) {
       cursor = undefined;
-      for (const {canvas, time} of axes.splice(columns)) {
+      for (const {canvas} of axes.splice(columns)) {
         observer.unobserve(canvas);
-        time.parentElement!.remove();
+        canvas.parentElement!.remove();
       }
       while (axes.length < columns) {
         const ruler = traces.appendChild(document.createElement("div"));
         ruler.className = "wave-ruler";
         ruler.style.gridArea = "1 / " + (axes.length + 1);
-        const time = ruler.appendChild(document.createElement("span"));
         const canvas = ruler.appendChild(document.createElement("canvas"));
-        axes.push({canvas, time, key: ""});
+        const time = ruler.appendChild(document.createElement("span"));
+        time.style.gridRow = "1";
+        // The time label spans the fixed 122 px and 14 px columns and their gap.
+        const show = canvasReadout(time, "#ccc", 12, 140, "left");
+        axes.push({canvas, show, key: ""});
         observer.observe(canvas);
       }
       traces.style.gridTemplateColumns = columns ? `repeat(${columns}, minmax(0,1fr))` : "";
@@ -184,7 +187,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       if (!width) continue;
       const label = cursor === undefined ? (captured!==undefined ? "捕捉 tick " + captured : "相対 tick") :
         lastTick >= cursor ? "tick " + (lastTick - cursor) : "–";
-      if (axis.time.textContent !== label) axis.time.textContent = label;
+      axis.show(label, cursor === undefined);
       const key = width + scaleKey;
       if (key !== axis.key) {
         grid(prepare(axis.canvas, width, axisHeight), width, axisHeight);
