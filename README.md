@@ -10,7 +10,8 @@ Node.js 24 を使用し、このリポジトリ、ncg2dlut_wat、ncg2dlut_vcs �
 - `npm run test:local` で同じローカル版を対象に型検査と伝搬テストを実行する。
 - `npm run build:local` でローカル版を組み込んだ静的ファイルを dist に生成する。
 - WAT を変更したら別の端末で `npm run wat:local` を実行する。
-- イベント駆動版を試す場合は [ncg2dlut_rs](https://github.com/neknaj/ncg2dlut_rs) を同じ親ディレクトリに配置し、`npm run events:local` で Wasm と JS を生成する。Pages では固定したコミットから生成する。
+- `npm run dev` と `npm run build` は npm パッケージ `@neknaj/ncg2dlut-rs` からイベント駆動版の Wasm、JS、ライセンスを取得する。Pages でも同じバージョンを使用する。
+- [ncg2dlut_rs](https://github.com/neknaj/ncg2dlut_rs) の変更を試す場合は、同じ親ディレクトリに配置し、開発サーバーの起動後に別の端末で `npm run events:local` を実行する。ブラウザーを再読み込みするとローカル版に切り替わる。
 
 通常は WAT 版を使用する。[イベント駆動版](https://neknaj.github.io/ncg2dlut_web/?runtime=events) は URL の `?runtime=events` で選択する。試作版では初期化時のメモリ使用量を考慮し、65,536セルまでを対象とする。実行中に LUT が変わると全出力を WAT 版に引き継ぎ、リセット時に回路を再解析する。tick 表示にポインターを合わせると現在の実行方式を確認できる。
 

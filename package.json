@@ -5,12 +5,12 @@
   "scripts": {
     "vcs:build": "npm --prefix ../ncg2dlut_vcs run build",
     "pretest": "npm run vcs:build",
-    "prebuild": "npm run vcs:build",
-    "predev": "npm run vcs:build",
-    "test": "tsc && node runtime.test.ts && node operations.test.ts && node render.test.ts",
+    "prebuild": "npm run vcs:build && node prepare-events.mjs",
+    "predev": "npm run vcs:build && node prepare-events.mjs",
+    "test": "tsc && node runtime.test.ts && node events.test.mjs && node operations.test.ts && node render.test.ts",
     "build": "tsc && vite build --base=./ --target=es2022",
     "wat:local": "npm --prefix ../ncg2dlut_wat run build && npm install --no-save --no-audit --no-fund --ignore-scripts ../ncg2dlut_wat",
-    "events:local": "npm --prefix ../ncg2dlut_rs run build && node -e \"const fs=require('node:fs'); fs.mkdirSync('public/rs',{recursive:true}); for (const file of ['events.js','events_bg.wasm']) fs.copyFileSync('../ncg2dlut_rs/dist/'+file,'public/rs/'+file); fs.copyFileSync('../ncg2dlut_rs/LICENSE','public/rs/LICENSE')\"",
+    "events:local": "npm --prefix ../ncg2dlut_rs run build && node prepare-events.mjs --local",
     "dev": "npm run wat:local && vite --host localhost --port 5173 --strictPort",
     "test:local": "npm run wat:local && npm test",
     "build:local": "npm run wat:local && npm run build"
@@ -20,6 +20,7 @@
     "vite": "^7.3.8"
   },
   "dependencies": {
+    "@neknaj/ncg2dlut-rs": "0.1.0",
     "@neknaj/ncg2dlut-wat": "0.2.0"
   }
 }
