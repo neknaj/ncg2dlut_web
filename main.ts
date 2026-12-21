@@ -175,7 +175,16 @@ async function start(width: number, height: number,
   }
   else if (restored) restored.luts.forEach((value,i) =>
     circuit.setLut(i % width + 1, Math.floor(i / width) + 1, value));
-  else if (previous) circuit.loadFrom(previous);
+  else if (previous) {
+    incoming = circuit;
+    try { await circuit.resizeFrom(previous); }
+    catch (error) {
+      circuit.dispose();
+      if (token !== revision) return;
+      throw error;
+    }
+    finally { if (incoming === circuit) incoming = undefined; }
+  }
   else if (restored !== null) layout(circuit, lutApi);
   if (token !== revision) { circuit.dispose(); return; }
   dispose?.();
@@ -706,24 +715,27 @@ async function start(width: number, height: number,
     const newHeight = h.valueAsNumber;
     message.textContent = "";
     if (width === newWidth && height === newHeight) return;
-    const lost = (newWidth < width || newHeight < height) && circuit.occupied.some((used, i) =>
-      !!used && (i % width >= newWidth || Math.floor(i / width) >= newHeight));
-    const connections=io.resize(newWidth,newHeight);
-    const changes=[
-      lost?"範囲外のセルが消えます。":"",
-      connections.dropped.length?"ピンが範囲外になる機器を切断します。\n"+connections.dropped.join("\n"):"",
-    ].filter(Boolean);
-    if (changes.length && !confirm(changes.join("\n")+"\nサイズを変更しますか？")) {
-      w.valueAsNumber = width;
-      h.valueAsNumber = height;
-      return;
-    }
     const button = form.querySelector("button")!;
+    if (button.disabled) return;
     button.disabled = true;
     try {
+      const old = revision;
+      const lost = await circuit.wouldClip(newWidth,newHeight);
+      if (old !== revision || w.valueAsNumber !== newWidth || h.valueAsNumber !== newHeight) return;
+      const connections=io.resize(newWidth,newHeight);
+      const changes=[
+        lost?"範囲外のセルが消えます。":"",
+        connections.dropped.length?"ピンが範囲外になる機器を切断します。\n"+connections.dropped.join("\n"):"",
+      ].filter(Boolean);
+      if (changes.length && !confirm(changes.join("\n")+"\nサイズを変更しますか？")) {
+        w.valueAsNumber = width;
+        h.valueAsNumber = height;
+        return;
+      }
       await start(newWidth, newHeight, circuit, undefined, waves.settings(),connections.settings);
     } catch (error) {
-      message.textContent = String(error);
+      if (refreshLink === syncLink && !(error instanceof DOMException && error.name === "AbortError"))
+        message.textContent = String(error);
     } finally {
       button.disabled = false;
     }

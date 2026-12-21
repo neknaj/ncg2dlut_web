@@ -329,6 +329,41 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   }
 
   const lifetime = new AbortController();
+
+  // A resize can span several UI tasks. The old circuit stays live until
+  // the new one is complete. Never combine rows from different edits.
+  async function visitRows(first: number, end: number, visit: (y: number) => boolean, signal?: AbortSignal) {
+    const version = layoutRevision;
+    let start = performance.now();
+    for (let y=first; y<end; y++) {
+      if (visit(y)) return true;
+      if ((y & 15) === 15 && y+1 < end && performance.now()-start >= 3) {
+        await yieldTask();
+        lifetime.signal.throwIfAborted();
+        signal?.throwIfAborted();
+        if (layoutRevision !== version) throw new Error("回路を編集中のため、サイズ変更を中止しました。");
+        start = performance.now();
+      }
+    }
+    return false;
+  }
+
+  function copyRows(target: Uint8Array, index: Uint8Array, cols: number, rows: number, signal: AbortSignal) {
+    const span = Math.min(cols,width);
+    return visitRows(0,Math.min(rows,height),y => {
+      // The destination starts empty. Skip empty rows and blank margins,
+      // and carry the occupancy index along with the unchanged LUTs.
+      const start = y*width;
+      const used = occupied.subarray(start,start+span);
+      const left = used.indexOf(1);
+      if (left < 0) return false;
+      const right = used.lastIndexOf(1)+1;
+      const dest = y*cols+left;
+      target.set(bytes.subarray((start+left)*8,(start+right)*8),dest*8);
+      index.set(used.subarray(left,right),dest);
+      return false;
+    },signal);
+  }
   async function transferFile(source?: Blob) {
     const {signal} = lifetime;
     signal.throwIfAborted();
@@ -404,17 +439,19 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       bytes.set(image.subarray(header));
       reindex();
     },
-    // Copy rows without unpacking LUTs to JS BigInts during resize.
-    copyTo(target: Uint8Array, cols: number, rows: number) {
-      const n = Math.min(cols, width) * 8;
-      for (let y = 0; y < Math.min(rows, height); y++) {
-        const offset = y * width * 8;
-        target.set(bytes.subarray(offset, offset + n), y * cols * 8);
-      }
+    wouldClip(cols: number, rows: number) {
+      const first = cols < width ? 0 : rows;
+      return visitRows(first,height,y => {
+        const offset = y*width + (y < rows ? cols : 0);
+        return occupied.subarray(offset,(y+1)*width).includes(1);
+      });
     },
-    loadFrom(other: {copyTo(target: Uint8Array, cols: number, rows: number): void}) {
-      other.copyTo(bytes, width, height);
-      reindex();
+    copyRows,
+    async resizeFrom(other: {copyRows: typeof copyRows}) {
+      if (layoutRevision) throw new Error("Resize requires a new circuit");
+      await other.copyRows(bytes,occupied,width,height,lifetime.signal);
+      lifetime.signal.throwIfAborted();
+      layoutRevision++;
     },
     // Read the active buffer once per paint. step() swaps its identity.
     get layoutRevision() { return layoutRevision; },

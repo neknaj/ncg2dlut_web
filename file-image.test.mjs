@@ -68,6 +68,50 @@ if (!isMainThread) {
     await board.loadFile(edited);
     assert.equal(board.getLut(1,1),1n);
     assert.equal(board.getLut(width,height),0xffffffffffffffffn);
+
+    const sourceBoard=await createCircuit(17,40);
+    sourceBoard.setLut(1,1,0x8000000000000000n);
+    sourceBoard.setLut(4,1,1n);
+    sourceBoard.setLut(12,25,0x0123456789abcdefn);
+    sourceBoard.step();
+    for (const [w,h,loss] of [[17,40,false],[19,48,false],[12,25,false],
+        [11,40,true],[17,24,true],[16,39,false],[1,1,true],[20,10,true]]) {
+      assert.equal(await sourceBoard.wouldClip(w,h),loss);
+      const resized=await createCircuit(w,h);
+      await resized.resizeFrom(sourceBoard);
+      assert.equal(resized.states.some(Boolean),false);
+      for (let y=1;y<=h;y++) for (let x=1;x<=w;x++) {
+        const value=x<=17 && y<=40 ? sourceBoard.getLut(x,y) : 0n;
+        assert.equal(resized.getLut(x,y),value);
+        assert.equal(resized.occupied[(y-1)*w+x-1],Number(value!==0n));
+      }
+      await assert.rejects(resized.resizeFrom(sourceBoard),/new circuit/);
+      resized.dispose();
+    }
+    // Force a task boundary between row groups without depending on timing.
+    const clock=globalThis.performance;
+    let ms=0;
+    const abandoned=await createCircuit(19,40);
+    const superseded=await createCircuit(17,40);
+    try {
+      globalThis.performance={now:()=>ms+=4};
+      const resizing=abandoned.resizeFrom(sourceBoard);
+      sourceBoard.setLut(1,1,2n);
+      await assert.rejects(resizing,/サイズ変更/);
+      assert.equal(abandoned.layoutRevision,0);
+      const replaced=superseded.resizeFrom(sourceBoard);
+      superseded.dispose();
+      await assert.rejects(replaced,{name:"AbortError"});
+      const checking=sourceBoard.wouldClip(16,40);
+      sourceBoard.setLut(17,1,1n);
+      await assert.rejects(checking,/サイズ変更/);
+      assert.equal(await sourceBoard.wouldClip(16,40),true);
+    } finally {
+      globalThis.performance=clock;
+      sourceBoard.dispose();
+      superseded.dispose();
+      abandoned.dispose();
+    }
   } finally {
     if (previous===undefined) delete globalThis.Worker;
     else globalThis.Worker=previous;

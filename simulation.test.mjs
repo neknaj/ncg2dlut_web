@@ -28,6 +28,11 @@ if (!isMainThread) {
     }
   };
   const Rust=class { constructor() { throw new Error("Expected a background engine"); } };
+  function loadTables(board,luts) {
+    const image=board.captureLayout();
+    image.set(new Uint8Array(luts.buffer),64);
+    board.loadLayout(image);
+  }
   for (const dense of [false,true]) {
     const width=1026,height=257;
     const expected=await createCircuit(width,height);
@@ -55,7 +60,7 @@ if (!isMainThread) {
         borders.forEach(([s,n],i)=>board.setInput(s,n,!!(word & 1<<i)));
     }
     try {
-      for (const board of [actual,expected]) board.loadFrom({copyTo(target){target.set(new Uint8Array(luts.buffer));}});
+      for (const board of [actual,expected]) loadTables(board,luts);
       assert.equal(await actual.stepFrame(0,1),0);
       await assert.rejects(actual.stepFrame(-1,1),RangeError);
       drive(5);
@@ -110,7 +115,7 @@ if (!isMainThread) {
   const input=new BigUint64Array(w*h);
   for (let i=0;i<input.length;i++) input[i]=i%5 ? 0xfedcba9876543210n : 0x55aa3333f0f00f0fn;
   for (const b of [board,reference]) {
-    b.loadFrom({copyTo(target){target.set(new Uint8Array(input.buffer));}});
+    loadTables(b,input);
     b.setInput("down",w,true);
   }
   for (let t=0;t<8;t++) {
