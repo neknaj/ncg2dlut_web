@@ -359,8 +359,9 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   source.stateRevision++;
   change([a,1]); // Missed a revision: a partial update would leave the last pixel lit.
   source.occupied[b] = 0;
+  source.occupied[cell(12,8)] = 1;
   source.layoutRevision++;
-  verify();
+  check(verify()?.cols===w, "layout change without a step");
   source.states.fill(0);
   source.changes = undefined;
   source.stateRevision++;

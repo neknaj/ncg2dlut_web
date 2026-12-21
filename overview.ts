@@ -15,6 +15,9 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
   const top = Uint32Array.from({length:h+1}, (_, i) => y + Math.ceil(i*rows/h));
   const base = new Uint8Array(w*h);
   const visited = new Uint8Array(w*h);
+  // Prefer a sequential scan for long change lists. At extreme zoom-out
+  // even a small image can represent millions of cells.
+  const partialLimit = Math.max(1, output.length/8, cols*rows/256);
   let lastLayout = -1, lastState = -1, pass = 0;
 
   function active(input: Readonly<Uint8Array>, pitch: number, start: number, end: number, u: number) {
@@ -89,7 +92,7 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     lastState = state;
     lastLayout = circuit.layoutRevision;
     if (layout) full(circuit.occupied, true);
-    if (changes && changes.length <= Math.max(1, output.length/8)) return partial(circuit.states, changes);
+    if (changes && changes.length <= partialLimit) return partial(circuit.states, changes);
     if (full(circuit.states, false)) return {x:0, y:0, cols:w, rows:h};
   };
 }
