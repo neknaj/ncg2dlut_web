@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "vcs:build": "npm --prefix ../ncg2dlut_vcs run build",
-    "pretest": "npm run vcs:build",
+    "decoder:test": "cd decoder && cargo test --locked && node build.mjs",
+    "pretest": "npm run vcs:build && npm run decoder:test",
     "prebuild": "npm run vcs:build && node prepare-events.mjs",
     "predev": "npm run vcs:build && node prepare-events.mjs",
     "test": "tsc && node runtime.test.ts && node events.test.mjs && node operations.test.ts && node render.test.ts",

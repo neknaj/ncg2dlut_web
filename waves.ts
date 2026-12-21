@@ -1,6 +1,7 @@
 import type { Circuit, Side } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
 import { readout } from "./readout.ts";
+import { setupDecoder } from "./decode.ts";
 import { automatic, cellIndex, defaultCount, moved, readAnalyzer, sampleLimit, Samples, sides, triggered } from "./analyzer.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
@@ -11,7 +12,8 @@ const groupSize = 4, minColumnWidth = 500;
 
 export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, circuit: Circuit,
     settings: string | null | undefined, changed: () => void) {
-  const config = readAnalyzer(settings, circuit.width, circuit.height);
+  const [analyzer, decoding] = (settings ?? "").split("~", 2);
+  const config = readAnalyzer(analyzer, circuit.width, circuit.height);
   let {count, order} = config;
   const countInput = document.querySelector<HTMLInputElement>("#wave-count")!;
   const countSlider = document.querySelector<HTMLInputElement>("#wave-window")!;
@@ -32,6 +34,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   follow.checked = config.follow;
   type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void };
   const active = new Map<string, Trace>();
+  const decoder = setupDecoder(decoding, changed);
   const pinned = new Set<string>();
   let followed = new Set<string>();
   let lastTick = -1;
@@ -156,6 +159,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       }
     }
     for (const trace of active.values()) draw(trace);
+    if (!workspace.classList.contains("collapsed")) decoder.update(lastTick, frozen);
   }
 
   function point(next?: number) {
@@ -316,6 +320,12 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     }
     if (!rows.has(source)) source = "";
     trigger.value = source;
+    decoder.setLines(order.flatMap(key => {
+      const row = rows.get(key);
+      if (!row) return [];
+      const label = row.querySelector("span")!.textContent!;
+      return [{key, label, samples: active.get(label)!.samples}];
+    }));
     arm();
     layout();
   }
@@ -486,6 +496,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   toggle.onclick = () => {
     finishSelection();
     expand(workspace.classList.contains("collapsed"));
+    redraw();
     changed();
   };
 
@@ -505,9 +516,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     settings() {
       const x = selected % circuit.width + 1, y = Math.floor(selected / circuit.width) + 1;
       const flags = Number(follow.checked) + 2 * Number(workspace.classList.contains("collapsed"));
-      if (flags === 1 && x === 1 && y === Math.min(3,circuit.height) && count === defaultCount &&
+      const extra = decoder.settings();
+      if (!extra && flags === 1 && x === 1 && y === Math.min(3,circuit.height) && count === defaultCount &&
           !source && order.join() === automatic.join()) return "";
-      return ["1",count,x + "-" + y,flags,edge.value + source,...order].join(".");
+      return ["1",count,x + "-" + y,flags,edge.value + source,...order].join(".") + extra;
     },
     select(index: number) {
       if (index === selected) return;
@@ -517,6 +529,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       if (!first) changed();
     },
     dispose() {
+      decoder.dispose();
       finishSelection();
       observer.disconnect();
       menu.hidePopover();

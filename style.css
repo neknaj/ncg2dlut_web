@@ -120,6 +120,14 @@ a { color: #ddd }
 .wave-slot output { position: absolute; inset: 0; contain: strict; line-height: 1.5 }
 .workspace.collapsed { grid-template-rows: auto minmax(0, 1fr) auto }
 .collapsed #traces, .collapsed .wave-tools > :not(#toggle-wave) { display: none }
+#decode-bar { display: flex; align-items: center; padding: 0 3px 3px; gap: 4px; font-size: 13px; white-space: nowrap }
+.collapsed #decode-bar { display: none }
+#decode-bar :is(select,button) { font-size: 13px; padding: 0 4px }
+#decode-result { flex: 1; overflow: auto; scrollbar-width: thin; font: 13px/20px monospace; color: #aadfff }
+#decode-options { width: min(360px, 96vw); color: #eee; background: #111; border: 1px solid #888; padding: 12px }
+#decode-options label:not([hidden]) { display: flex; align-items: center; gap: 6px; margin-top: 6px }
+#decode-options :is(input,select) { flex: 1; min-width: 0; font: 14px/1.6 monospace }
+#decode-options p { margin: 8px 0 0; color: #ccc; font-size: 14px }
 table { border-collapse: collapse; width: 100%; text-align: center }
 .axes { display: inline; font-size: 13px; color: #52baff }
 .truth caption { text-align: left; font: 15px "Klee One", serif; margin: 6px 0 2px }

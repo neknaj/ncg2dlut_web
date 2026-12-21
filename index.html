@@ -135,10 +135,34 @@
             <input id="wave-count" type="number" min="4" max="512" value="32" aria-label="波形の表示tick数を入力"> tick
           </label>
         </div>
+        <div id="decode-bar">
+          <label>デコード <select id="decode-mode">
+            <option value="auto">自動</option><option value="clock">Clock</option>
+            <option value="uart">UART</option><option value="i2c">I²C</option>
+            <option value="spi">SPI</option><option value="off">OFF</option>
+          </select></label>
+          <button id="decode-open" popovertarget="decode-options">設定</button>
+          <div id="decode-result" tabindex="0" aria-label="デコード結果"></div>
+        </div>
         <div id="traces"></div>
       </div>
     </div>
   </main>
+  <div id="decode-options" popover>
+    <div class="history-heading"><strong id="decode-title">デコード</strong><button popovertarget="decode-options" popovertargetaction="hide">閉じる</button></div>
+    <div id="decode-lines"></div>
+    <label id="decode-timebase">時間基準 <input type="number" id="decode-hz" min="0" step="any" placeholder="未指定"> tick/s</label>
+    <label id="decode-bits">UART 8N1 <input type="number" id="decode-bit" min="1" max="51" placeholder="自動"> tick/bit</label>
+    <div id="decode-spi">
+      <label>モード <select id="decode-phase">
+        <option value="0">0 (0, 0)</option><option value="1">1 (0, 1)</option>
+        <option value="2">2 (1, 0)</option><option value="3">3 (1, 1)</option>
+      </select> (CPOL, CPHA)</label>
+      <label>8 bit <select id="decode-order"><option value="msb">MSB first</option><option value="lsb">LSB first</option></select></label>
+    </div>
+    <p id="decode-hint"></p>
+    <p>直近 512 tick を解析する。時間基準は回路の 1 秒に相当する tick 数を指定する。</p>
+  </div>
   <dialog id="history" aria-labelledby="history-title">
     <form method="dialog" class="history-heading">
       <h2 id="history-title">このブラウザーの回路と履歴</h2><button>閉じる</button>

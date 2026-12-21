@@ -2,3 +2,5 @@ node_modules/
 dist/
 public/rs/
 public/rs-large/
+decoder/target/
+decoder/pkg/

@@ -1,5 +1,6 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import "./decoder/build.mjs";
 
 // Keep the browser adapter and its Wasm together, outside the default WAT bundle.
 function prepare(dist, dir) {
