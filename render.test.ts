@@ -1,4 +1,6 @@
 import { segmentAtlas, segmentSize } from "./segments.ts";
+import { moved, readAnalyzer, triggered } from "./analyzer.ts";
+import { speedPosition, speedValue } from "./speed.ts";
 import { createCircuit } from "./circuit.ts";
 import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
 import { overviewPixels } from "./paint.ts";
@@ -9,6 +11,24 @@ import { loadLut, U, L, D, R } from "@neknaj/ncg2dlut-wat";
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label);
 }
+
+for (const n of [-65535, -256, -3, -1, 0, 1, 20, 500]) {
+  check(speedValue(speedPosition(n)) === n, "speed round trip " + n);
+}
+check(speedValue(10) === 500 && speedValue(-20) === -65535, "speed bounds");
+const analyzer = readAnalyzer("1.46.2-3.1.fsR.sR.sL.sD.o1-3R.sU.iL3", 8, 5);
+check(analyzer.initial === 17 && analyzer.count === 46 && analyzer.follow && !analyzer.collapsed,
+  "analyzer settings");
+check(analyzer.edge === "f" && analyzer.source === "sR", "falling trigger");
+check(moved(analyzer.order,"sU","sR").join() === "sU,sR,sL,sD,o1-3R,iL3", "move across columns");
+const resized = readAnalyzer("1.46.2-3.0.riL3.sL.iL3.iU2.o1-3R.iU2", 8, 2);
+check(resized.initial === undefined && !resized.source && resized.order.join() === "sL,iU2,sU,sR,sD",
+  "discard out-of-range signals and duplicates");
+check(readAnalyzer("bad", 8, 5).follow && readAnalyzer("1.32.1-2.0", 8, 5).follow,
+  "malformed config fallback");
+check(triggered("r",0,1) && !triggered("f",0,1) && triggered("f",1,0) && !triggered("r",1,0) &&
+  triggered("b",0,1) && triggered("b",1,0) && !triggered("b",0,0) && !triggered("b",undefined,1),
+  "edge trigger");
 
 check(Math.abs(minimum / normal - 1e-5) < 1e-16 && scaleText(minimum / normal * 100) === "0.001", "zoom minimum");
 check(trackMin === -5 && trackMax === 2 && pitchFromLog(-1) === 4.8 && pitchFromLog(1) === 480, "log endpoints");

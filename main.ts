@@ -1,7 +1,8 @@
 import { Cells } from "./viewport.ts";
 import { workspace, localBytes, versions, key, exportProject } from "./history.ts";
-import { createCircuit, type Side } from "./circuit.ts";
+import { createCircuit, loadEvents, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
+import { speedControl } from "./speed.ts";
 import { setupEditor, layout, fromLut, type Rule } from "./editor.ts";
 import { createBinary, fragment, address, fileLimit, maxCells, unpack, type Design } from "./binary.ts";
 import { createTools, selectRange } from "./selection.ts";
@@ -17,6 +18,12 @@ const api = Promise.all([loadLut(), createBinary(), createTools()]);
 let synced = false;
 let revision = 0;
 let running = true;
+let interval = 0;
+let restart: (() => void) | undefined;
+speedControl(value => {
+  interval = value;
+  if (running) restart?.();
+});
 const warning = document.querySelector<HTMLElement>("#paused-warning")!;
 let warningTimer: number;
 
@@ -54,10 +61,14 @@ function fail(error: unknown) {
 }
 
 async function start(width: number, height: number,
-    previous?: { width: number; configs: Rule[][] }, restored?: Design) {
+    previous?: { width: number; configs: Rule[][] }, restored?: Design, analyzer?: string | null) {
   const token = ++revision;
-  const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height), api]);
+  const requested = new URLSearchParams(location.search).get("runtime") === "events";
+  const engine = requested && width * height <= 65536
+    ? await loadEvents().catch(() => undefined) : undefined;
+  const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height, engine), api]);
   if (token !== revision) return;
+  if (requested && !engine) report("イベント駆動版を利用できないためWAT版で実行");
   const cache = new Map<bigint, Rule[]>();
   const configs = restored ? restored.luts.map(lut => {
     if (!cache.has(lut)) cache.set(lut, fromLut(lut, lutApi));
@@ -72,7 +83,6 @@ async function start(width: number, height: number,
   board.style.setProperty("--rows", String(height + 2));
   const play = document.querySelector<HTMLButtonElement>("#play")!;
   const step = document.querySelector<HTMLButtonElement>("#step")!;
-  const delay = document.querySelector<HTMLInputElement>("#delay")!;
   const tick = document.querySelector("#tick")!;
   const cells = new Cells();
   const ports: { button: HTMLButtonElement; side: Side; index: number; high: boolean }[] = [];
@@ -125,10 +135,20 @@ async function start(width: number, height: number,
     }
   };
 
-  const waves = setupWaves(ports, cells, circuit);
+  let circuitAddress = "";
+  function updateAddress() {
+    if (!circuitAddress) return;
+    const settings = waves.settings();
+    history.replaceState(null, "", circuitAddress + (settings ? "&a=" + settings : ""));
+  }
+  const waves = setupWaves(ports, cells, circuit, analyzer, updateAddress);
 
   function render(record = true) {
     tick.textContent = "tick " + ticks;
+    if (requested) {
+      const name = circuit.eventMode ? "Rust / Wasm" : "WAT";
+      if (tick.getAttribute("title") !== name) tick.setAttribute("title", name);
+    }
     if (!cells.overview) visible.forEach(i => {
       const { button, side, index, high } = ports[i];
       const output = circuit.getOutput(side, index);
@@ -165,18 +185,18 @@ async function start(width: number, height: number,
   function run() {
     hideWarning();
     stop();
-    const interval = Math.max(0, Math.min(10000, Math.round(delay.valueAsNumber) || 0));
-    delay.valueAsNumber = interval;
-    if (interval === 0) {
+    if (interval <= 0) {
+      const budget = interval === 0 ? 4 : 8;
       const batch = () => {
         // Reserve time for drawing. A large circuit may need the entire
         // simulation budget for a single step, including its wave samples.
         const start = performance.now();
-        for (let i = 1; i <= 256; i++) {
+        const limit = -interval || (circuit.eventMode ? 65535 : 256);
+        for (let i = 1; i <= limit; i++) {
           circuit.step();
           waves.record(++ticks, false);
           const elapsed = performance.now() - start;
-          if (elapsed + elapsed / i >= 4) break;
+          if (elapsed + elapsed / i >= budget) break;
         }
         render(false);
         frame = requestAnimationFrame(batch);
@@ -195,7 +215,7 @@ async function start(width: number, height: number,
     step.disabled = true;
   }
 
-  dispose = () => { hideWarning(); stop(); cells.dispose(); waves.dispose(); };
+  dispose = () => { hideWarning(); stop(); cells.dispose(); waves.dispose(); circuit.dispose(); };
   function snapshot(): Design {
     const luts = configs.map((_, i) => circuit.getLut(i % width + 1, Math.floor(i / width) + 1));
     return { width, height, luts };
@@ -210,6 +230,7 @@ async function start(width: number, height: number,
   function syncLink(label = "") {
     const id = ++revision;
     const oldHash = location.hash;
+    circuitAddress = "";
     synced = false;
     share.disabled = true;
     const bytes = binary.encode(snapshot());
@@ -219,7 +240,9 @@ async function start(width: number, height: number,
     });
     Promise.all([fragment(bytes), saved]).then(([hash, local]) => {
       if (id !== revision || oldHash !== location.hash) return;
-      history.replaceState(null, "", address(local, hash) || location.pathname + location.search);
+      circuitAddress = address(local, hash);
+      if (circuitAddress) updateAddress();
+      else history.replaceState(null, "", location.pathname + location.search);
       synced = true;
       share.disabled = !hash;
       share.title = hash ? "" : "大きな回路は .ncg2dlut または Bundle で共有";
@@ -250,7 +273,8 @@ async function start(width: number, height: number,
     render();
     syncLink();
   }
-  let selected = editor.initial;
+  let selected = waves.initial ?? editor.initial;
+  if (selected !== editor.initial) editor.select(selected);
   waves.select(selected);
   selectRange(cells, width, selected, i => {
     selected = i;
@@ -297,7 +321,6 @@ async function start(width: number, height: number,
     if (running) run();
     else stop();
   };
-  delay.onchange = () => { if (running) run(); };
   document.querySelector<HTMLButtonElement>("#reset")!.onclick = () => {
     hideWarning();
     circuit.reset();
@@ -330,7 +353,7 @@ async function start(width: number, height: number,
     try {
       await start(newWidth, newHeight, {
         width, configs,
-      });
+      }, undefined, waves.settings());
     } catch (error) {
       message.textContent = String(error);
     } finally {
@@ -340,6 +363,7 @@ async function start(width: number, height: number,
   cells.mount(board, circuit, render);
   render();
   syncLink();
+  restart = run;
   if (running) run();
 }
 
@@ -358,7 +382,7 @@ async function open(source?: File) {
       return;
     }
     persist = workspace(source ? null : query.get("l"), report);
-    await start(design.width, design.height, undefined, design);
+    await start(design.width, design.height, undefined, design, source ? null : query.get("a"));
   } catch (error) {
     if (id !== revision) return;
     fail(error);

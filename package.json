@@ -10,6 +10,7 @@
     "test": "tsc && node runtime.test.ts && node operations.test.ts && node render.test.ts",
     "build": "tsc && vite build --base=./ --target=es2022",
     "wat:local": "npm --prefix ../ncg2dlut_wat run build && npm install --no-save --no-audit --no-fund --ignore-scripts ../ncg2dlut_wat",
+    "events:local": "npm --prefix ../ncg2dlut_rs run build && node -e \"const fs=require('node:fs'); fs.mkdirSync('public/rs',{recursive:true}); for (const file of ['events.js','events_bg.wasm']) fs.copyFileSync('../ncg2dlut_rs/dist/'+file,'public/rs/'+file); fs.copyFileSync('../ncg2dlut_rs/LICENSE','public/rs/LICENSE')\"",
     "dev": "npm run wat:local && vite --host localhost --port 5173 --strictPort",
     "test:local": "npm run wat:local && npm test",
     "build:local": "npm run wat:local && npm run build"

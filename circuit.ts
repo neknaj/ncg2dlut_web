@@ -2,13 +2,30 @@ import { loadRuntime } from "@neknaj/ncg2dlut-wat";
 
 export type Side = "up" | "right" | "down" | "left";
 
+interface Events {
+  setInput(side: number, index: number, high: boolean): void;
+  stepN(count: number): void;
+  getState(x: number, y: number): number;
+  snapshot(): Uint8Array;
+  free(): void;
+}
+type EventFactory = new (w: number, h: number, luts: BigUint64Array) => Events;
+
+// The optional Rust artifact is loaded only for the event runtime.
+export async function loadEvents(): Promise<EventFactory> {
+  const url = new URL("./rs/events.js", location.href);
+  const module = await import(/* @vite-ignore */ url.href);
+  await module.default();
+  return module.EventCircuit;
+}
+
 function checkIndex(value: number, limit: number) {
   if (!Number.isSafeInteger(value) || value < 1 || value > limit) {
     throw new RangeError("Expected an integer from 1 to " + limit);
   }
 }
 
-export async function createCircuit(width: number, height: number) {
+export async function createCircuit(width: number, height: number, Engine?: EventFactory) {
   checkIndex(width, 0xffffffff);
   checkIndex(height, 0xffffffff);
   const stride = width + 2;
@@ -24,6 +41,40 @@ export async function createCircuit(width: number, height: number) {
   const occupied = new Uint8Array(width * height);
   let current = new Uint8Array(memory.buffer, lutSize, size);
   let next = new Uint8Array(memory.buffer, lutSize + size, size);
+  let events: Events | undefined;
+  let compile = !!Engine, dirty = false;
+
+  // Only overview rendering and live edits need a complete padded frame.
+  function materialize() {
+    if (!dirty || !events) return;
+    const state = events.snapshot();
+    for (let y = 0; y < height; y++) {
+      current.set(state.subarray(y * width, (y + 1) * width), (y + 1) * stride + 1);
+    }
+    dirty = false;
+  }
+
+  function read(i: number) {
+    if (!dirty || !events) return current[i];
+    const x = i % stride, y = Math.floor(i / stride);
+    if (!x || !y || x > width || y > height) return current[i];
+    return events.getState(x, y);
+  }
+
+  function startEvents() {
+    if (!Engine || !compile) return;
+    const tables = new BigUint64Array(width * height);
+    for (let i = 0; i < tables.length; i++) tables[i] = luts.getBigUint64(i * 8, true);
+    events = new Engine(width, height, tables);
+    compile = false;
+    for (const side of ["up", "right", "down", "left"] as const) {
+      const count = side === "up" || side === "down" ? width : height;
+      for (let i = 1; i <= count; i++) {
+        const {pos, delta, inward, out} = port(side, i);
+        if (current[pos + delta] & inward) events.setInput(out, i, true);
+      }
+    }
+  }
 
   function cell(x: number, y: number) {
     checkIndex(x, width);
@@ -47,6 +98,12 @@ export async function createCircuit(width: number, height: number) {
   }
 
   function advance() {
+    if (compile) startEvents();
+    if (events) {
+      events.stepN(1);
+      dirty = true;
+      return;
+    }
     runtime.next(width, height, 0, current.byteOffset, next.byteOffset);
     [current, next] = [next, current];
   }
@@ -55,7 +112,9 @@ export async function createCircuit(width: number, height: number) {
     width, height,
     // Read the active buffer once per paint. step() swaps its identity.
     get layoutRevision() { return layoutRevision; },
-    get states(): Readonly<Uint8Array> { return current; },
+    get states(): Readonly<Uint8Array> { materialize(); return current; },
+    get eventMode() { return compile || !!events; },
+    dispose() { events?.free(); events = undefined; },
     get occupied(): Readonly<Uint8Array> { return occupied; },
     getLut(x: number, y: number) {
       return luts.getBigUint64(offset(x, y), true);
@@ -65,6 +124,13 @@ export async function createCircuit(width: number, height: number) {
         throw new RangeError("Expected a u64 LUT");
       }
       const pos = offset(x, y);
+      if (events && luts.getBigUint64(pos, true) !== lut) {
+        // The event compiler assumes initial LOW. Continue arbitrary edited
+        // states in the dense runtime until reset instead of losing pulses.
+        materialize();
+        events.free();
+        events = undefined;
+      }
       luts.setBigUint64(pos, lut, true);
       const active = Number(lut !== 0n);
       if (occupied[pos / 8] !== active) {
@@ -73,21 +139,22 @@ export async function createCircuit(width: number, height: number) {
       }
     },
     getState(x: number, y: number) {
-      return current[cell(x, y)];
+      return read(cell(x, y));
     },
     getInputs(x: number, y: number) {
       const i = cell(x, y);
-      return ((current[i - stride] & 4) >> 2) | ((current[i + 1] & 8) >> 2)
-           | ((current[i + stride] & 1) << 2) | ((current[i - 1] & 2) << 2);
+      return ((read(i - stride) & 4) >> 2) | ((read(i + 1) & 8) >> 2)
+           | ((read(i + stride) & 1) << 2) | ((read(i - 1) & 2) << 2);
     },
     setInput(side: Side, index: number, high: boolean) {
-      const { pos, delta, inward } = port(side, index);
+      const { pos, delta, inward, out } = port(side, index);
+      events?.setInput(out, index, high);
       // Keep held inputs identical across buffer swaps.
       current[pos + delta] = next[pos + delta] = high ? inward : 0;
     },
     getOutput(side: Side, index: number) {
       const { pos, out } = port(side, index);
-      return (current[pos] & out) !== 0;
+      return (read(pos) & out) !== 0;
     },
     step: advance,
     stepN(ticks: number) {
@@ -95,6 +162,10 @@ export async function createCircuit(width: number, height: number) {
       for (let i = 0; i < ticks; i++) advance();
     },
     reset() {
+      events?.free();
+      events = undefined;
+      dirty = false;
+      compile = !!Engine;
       current.fill(0);
       next.fill(0);
     },

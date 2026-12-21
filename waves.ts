@@ -1,19 +1,34 @@
 import type { Circuit, Side } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
+import { automatic, cellIndex, defaultCount, moved, readAnalyzer, sampleLimit, sides, triggered } from "./analyzer.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
-type Signal = { label: string; input: boolean; read(): number };
+type Signal = { id: string; label: string; input: boolean; read(): number };
 type Port = { button: HTMLButtonElement; side: Side; index: number; high: boolean };
-const pitch = 12, height = 32, axisHeight = 18;
+const height = 32, axisHeight = 18;
 const groupSize = 4, minColumnWidth = 500;
 
-export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, circuit: Circuit) {
+export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, circuit: Circuit,
+    settings: string | null | undefined, changed: () => void) {
+  const config = readAnalyzer(settings, circuit.width, circuit.height);
+  let {count, order} = config;
+  const countInput = document.querySelector<HTMLInputElement>("#wave-count")!;
+  const countSlider = document.querySelector<HTMLInputElement>("#wave-window")!;
+  const trigger = document.querySelector<HTMLSelectElement>("#trigger-source")!;
+  const edge = document.querySelector<HTMLSelectElement>("#trigger-edge")!;
+  const rearm = document.querySelector<HTMLButtonElement>("#rearm")!;
+  let source = config.source, triggerLabel = "", frozen = false;
+  let previousTrigger: number | undefined;
+  edge.value = config.edge;
+  rearm.hidden = true;
+  countInput.valueAsNumber = countSlider.valueAsNumber = count;
   const traces = document.querySelector<HTMLElement>("#traces")!;
   const workspace = document.querySelector(".workspace")!;
   const toggle = document.querySelector<HTMLButtonElement>("#toggle-wave")!;
   const picker = document.querySelector<HTMLSelectElement>("#add-wave")!;
   const menu = document.querySelector<HTMLElement>("#signal-menu")!;
   const follow = document.querySelector<HTMLInputElement>("#follow-cell")!;
+  follow.checked = config.follow;
   const active = new Map<string, { signal: Signal; row: HTMLElement; samples: number[] }>();
   const pinned = new Set<string>();
   let followed = new Set<string>();
@@ -78,12 +93,14 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const isAxis = h === axisHeight;
     ctx.textAlign = "center";
     ctx.font = "12px monospace";
-    for (let n = 0; n < Math.floor(width / pitch); n++) {
+    const pitch = width / count;
+    const every = 2 ** Math.max(0, Math.ceil(Math.log2(58 / pitch)));
+    for (let n = 0; n < count; n += Math.max(1, every / 8)) {
       const x = width - (n + 1) * pitch;
-      const major = n % 8 === 0;
-      if (isAxis && major && (!n || x >= 8)) {
+      const major = n % every === 0;
+      if (isAxis && major && (!n || x + pitch/2 >= 16)) {
         ctx.fillStyle = "#ccc";
-        ctx.fillText(String(-n), x + pitch / 2, 13);
+        ctx.fillText(String(-n), Math.min(width - 5, x + pitch / 2), 13);
       }
       ctx.fillStyle = major ? "#444" : "#1b1b1b";
       ctx.fillRect(x, isAxis ? h - 4 : 0, 1, h);
@@ -106,7 +123,8 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const sample = String(history.at(-1 - (cursor ?? 0)) ?? "–");
     if (value.value !== sample) value.value = sample;
     const ctx = prepare(canvas, width, height);
-    const start = Math.max(0, history.length - Math.floor(width / pitch));
+    const pitch = width / count;
+    const start = Math.max(0, history.length - count);
     const left = width - (history.length - start) * pitch;
     ctx.fillStyle = color.off;
     for (let i = start; i < history.length; i++) {
@@ -129,9 +147,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     for (const axis of axes) {
       const width = widths.get(axis.canvas);
       if (!width) continue;
-      const label = cursor === undefined ? "相対 tick" : lastTick >= cursor ? "tick " + (lastTick - cursor) : "–";
+      const label = cursor === undefined ? (frozen ? "捕捉 tick " + lastTick : "相対 tick") :
+        lastTick >= cursor ? "tick " + (lastTick - cursor) : "–";
       if (axis.time.textContent !== label) axis.time.textContent = label;
-      const key = width + "/" + window.devicePixelRatio + "/" + cursor;
+      const key = width + "/" + window.devicePixelRatio + "/" + count + "/" + cursor;
       if (key !== axis.key) {
         grid(prepare(axis.canvas, width, axisHeight), width, axisHeight);
         axis.key = key;
@@ -148,8 +167,8 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   traces.onpointermove = event => {
     if (!(event.target instanceof HTMLCanvasElement)) return point();
     const width = widths.get(event.target) ?? 0;
-    const n = Math.ceil((width - event.offsetX) / pitch) - 1;
-    point(n >= 0 && n < Math.floor(width / pitch) ? n : undefined);
+    const n = count - 1 - Math.floor(event.offsetX * count / width);
+    point(n >= 0 && n < count ? n : undefined);
   };
   traces.onpointerleave = () => point();
 
@@ -175,13 +194,16 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     button.title = label + (fixed ? (followed.has(label) ? " の固定を解除" : " を削除") : " を固定");
     button.setAttribute("aria-label", button.title);
     button.onclick = () => {
-      if (fixed) pinned.delete(label);
-      else pinned.add(label);
-      if (followed.has(label)) updateButton(label);
-      else {
-        remove(label);
-        layout();
+      const id = active.get(label)!.signal.id;
+      if (fixed) {
+        pinned.delete(label);
+        order = order.filter(key => key !== id);
+      } else {
+        pinned.add(label);
+        order.push(id);
       }
+      refreshSelection();
+      changed();
     };
   }
 
@@ -192,6 +214,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     row.className = "trace";
     const label = row.appendChild(document.createElement("span"));
     label.textContent = signal.label;
+    enableMove(row, label);
     const slot = row.appendChild(document.createElement("div"));
     slot.className = "wave-slot";
     const value = slot.appendChild(document.createElement("output"));
@@ -206,10 +229,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     if (pinned.has(signal.label)) return;
     expand(true);
     pinned.add(signal.label);
+    order.push(signal.id);
     ensureRow(signal);
-    updateButton(signal.label);
-    layout();
-    redraw();
+    refreshSelection();
+    changed();
     traces.scrollTop = followed.has(signal.label) ? 0 : traces.scrollHeight;
   }
 
@@ -239,9 +262,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   const boundary = ports.flatMap(port => {
     const { button, side, index } = port;
     const name = names[side] + index;
+    const id = side[0].toUpperCase() + index;
     const signals = [
-      { label: name + " 入力", input: true, read: () => Number(port.high) },
-      { label: name + " 出力", input: false, read: () => Number(circuit.getOutput(side, index)) },
+      { id: "i" + id, label: name + " 入力", input: true, read: () => Number(port.high) },
+      { id: "o" + id, label: name + " 出力", input: false, read: () => Number(circuit.getOutput(side, index)) },
     ];
     bind(button, () => signals);
     return signals;
@@ -253,9 +277,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const y = Math.floor(i / circuit.width) + 1;
     return directions.flatMap((dir, bit) => {
       const label = "(" + x + "," + y + ") " + names[dir];
+      const id = x + "-" + y + sides[bit];
       return [
-        { label: label + "入力", input: true, read: () => (circuit.getInputs(x, y) >> bit) & 1 },
-        { label: label + "出力", input: false, read: () => (circuit.getState(x, y) >> bit) & 1 },
+        { id: "i" + id, label: label + "入力", input: true, read: () => (circuit.getInputs(x, y) >> bit) & 1 },
+        { id: "o" + id, label: label + "出力", input: false, read: () => (circuit.getState(x, y) >> bit) & 1 },
       ];
     });
   }
@@ -263,21 +288,115 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   cells.bind((button, i) => bind(button, () => cellSignals(i)));
 
   let selected = -1;
+  expand(!config.collapsed);
+  const portsById = new Map(boundary.map(s => [s.id, s]));
+  for (const id of order) {
+    if (automatic.includes(id)) continue;
+    const i = cellIndex(id.slice(1,-1), circuit.width, circuit.height);
+    const signal = i === undefined ? portsById.get(id) : cellSignals(i).find(s => s.id === id);
+    if (signal) {
+      pinned.add(signal.label);
+      ensureRow(signal);
+    }
+  }
+
+  function arrange() {
+    const rows = new Map<string, HTMLElement>();
+    for (const {row} of active.values()) rows.set(row.dataset.key!, row);
+    for (const key of order) {
+      const row = rows.get(key);
+      if (row) traces.append(row);
+    }
+    trigger.replaceChildren(new Option("トリガーなし", ""));
+    for (const key of order) {
+      const row = rows.get(key);
+      if (row) trigger.add(new Option(row.querySelector("span")!.textContent!, key));
+    }
+    if (!rows.has(source)) source = "";
+    trigger.value = source;
+    arm();
+    layout();
+  }
+
+  function enableMove(row: HTMLElement, handle: HTMLElement) {
+    handle.tabIndex = 0;
+    handle.title = "ドラッグまたは矢印キーで並べ替え";
+    function move(target?: HTMLElement | null) {
+      if (!target || row === target) return;
+      order = moved(order, row.dataset.key!, target.dataset.key!);
+      arrange();
+      handle.focus({preventScroll:true});
+      changed();
+    }
+    handle.onkeydown = e => {
+      const delta = {ArrowUp:-1, ArrowDown:1, ArrowLeft:-groupSize, ArrowRight:groupSize}[e.key];
+      if (!delta) return;
+      e.preventDefault();
+      const rows = [...traces.querySelectorAll<HTMLElement>(".trace")];
+      move(rows[rows.indexOf(row) + delta]);
+    };
+    let target: HTMLElement | null = null;
+    handle.onpointerdown = e => {
+      if (e.button !== 0) return;
+      handle.setPointerCapture(e.pointerId);
+    };
+    handle.onpointermove = e => {
+      if (!handle.hasPointerCapture(e.pointerId)) return;
+      target?.classList.remove("drop-target");
+      target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".trace") ?? null;
+      if (target !== row) target?.classList.add("drop-target");
+      if (target) target.scrollIntoView({block:"nearest"});
+    };
+    handle.onlostpointercapture = () => {
+      target?.classList.remove("drop-target");
+      target = null;
+    };
+    handle.onpointerup = () => {
+      target?.classList.remove("drop-target");
+      move(target);
+      target = null;
+    };
+  }
+
   function refreshSelection() {
+    if (frozen) clear();
     const outputs = follow.checked ? cellSignals(selected).filter(s => !s.input) : [];
-    for (const label of followed) if (!pinned.has(label)) remove(label);
     followed = new Set(outputs.map(s => s.label));
-    for (const signal of outputs) traces.append(ensureRow(signal));
-    for (const [label, { row }] of active) {
-      if (!followed.has(label)) traces.append(row);
+    for (const label of active.keys()) if (!pinned.has(label) && !followed.has(label)) remove(label);
+    for (const signal of outputs) ensureRow(signal);
+    for (const [label, {signal, row}] of active) {
+      row.dataset.key = followed.has(label) ? "s" + signal.id.at(-1) : signal.id;
       updateButton(label);
     }
-    layout();
+    arrange();
     traces.scrollTop = 0;
     cursor = undefined;
     redraw();
   }
-  follow.onchange = refreshSelection;
+  follow.onchange = () => { refreshSelection(); changed(); };
+  function arm() {
+    source = trigger.value;
+    triggerLabel = source ? trigger.selectedOptions[0].text : "";
+    previousTrigger = active.get(triggerLabel)?.signal.read();
+    edge.hidden = !source;
+  }
+  trigger.onchange = () => {
+    arm();
+    if (frozen) clear();
+    changed();
+  };
+  edge.onchange = () => { if (frozen) clear(); changed(); };
+  rearm.onclick = clear;
+  function setCount(value: number) {
+    count = Number.isFinite(value) ? Math.max(4, Math.min(sampleLimit, Math.round(value))) : count;
+    countSlider.valueAsNumber = countInput.valueAsNumber = count;
+    cursor = undefined;
+    redraw();
+    changed();
+  }
+  countSlider.oninput = () => setCount(countSlider.valueAsNumber);
+  countInput.onchange = () => setCount(countInput.valueAsNumber);
+  countInput.onkeydown = e => { if (e.key === "Enter") countInput.blur(); };
 
   let pickingAll = false;
   function finishSelection() {
@@ -363,20 +482,35 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   toggle.onclick = () => {
     finishSelection();
     expand(workspace.classList.contains("collapsed"));
+    changed();
   };
 
   function clear() {
     for (const { samples } of active.values()) samples.length = 0;
+    frozen = false;
+    previousTrigger = active.get(triggerLabel)?.signal.read();
+    rearm.hidden = true;
+    lastTick = -1;
     cursor = undefined;
     redraw();
   }
   document.querySelector<HTMLButtonElement>("#clear-wave")!.onclick = clear;
   return {
     clear, redraw,
+    initial: config.initial,
+    settings() {
+      const x = selected % circuit.width + 1, y = Math.floor(selected / circuit.width) + 1;
+      const flags = Number(follow.checked) + 2 * Number(workspace.classList.contains("collapsed"));
+      if (flags === 1 && x === 1 && y === Math.min(3,circuit.height) && count === defaultCount &&
+          !source && order.join() === automatic.join()) return "";
+      return ["1",count,x + "-" + y,flags,edge.value + source,...order].join(".");
+    },
     select(index: number) {
       if (index === selected) return;
+      const first = selected === -1;
       selected = index;
-      if (follow.checked) refreshSelection();
+      if (follow.checked || first) refreshSelection();
+      if (!first) changed();
     },
     dispose() {
       finishSelection();
@@ -384,10 +518,22 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       menu.hidePopover();
     },
     record(tick: number, paint = true) {
+      if (frozen) {
+        if (paint) redraw();
+        return;
+      }
       for (const { signal, samples } of active.values()) {
+        const next = signal.read();
+        if (signal.label === triggerLabel) {
+          if (triggered(edge.value, previousTrigger, next)) {
+            frozen = true;
+            rearm.hidden = false;
+          }
+          previousTrigger = next;
+        }
         if (tick === lastTick) samples.pop();
-        samples.push(signal.read());
-        if (samples.length > 512) samples.shift();
+        samples.push(next);
+        if (samples.length > sampleLimit) samples.shift();
       }
       lastTick = tick;
       if (paint) redraw();

@@ -20,9 +20,21 @@ a { color: #ddd }
 .controls, .presets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center }
 .controls label { white-space: nowrap }
 .presets [data-wire] { flex: 1; font: 18px/1.25 sans-serif }
-#delay { width: 54px }
+.delay-control, .wave-window { display: flex; align-items: center; gap: 4px; white-space: nowrap }
+.delay-control { flex: 1 1 100%; font-size: 14px }
+.delay-control button { font: 16px/1.3 monospace; padding: 0 4px }
+#delay, #wave-count { font: 14px/1.5 monospace; padding: 0 2px; text-align: right }
+#delay { width: 60px }
+#delay-unit { font: 12px monospace; padding: 3px 0 }
+.speed-track { position: relative; overflow: hidden; flex: 1; height: 24px }
+.speed-track::before { content: ""; position: absolute; left: var(--zero); top: 0; bottom: 0; border-left: 1px solid #aaa }
+#delay-scale { position: relative; touch-action: none; width: 100%; height: 100%; background: transparent; border: none; padding: 0 }
+#delay-scale, #wave-window { margin: 0; accent-color: #52baff; cursor: pointer }
+#wave-window { min-width: 0; width: 0; flex: 1 }
+.wave-window { flex: 1 1 230px; margin-inline: 6px }
+#wave-count { width: 50px }
 /* Isolate changing counters so text updates do not relayout the circuit grid. */
-.tick-slot { position: relative; width: 13ch; height: 1.5em; font: 17px monospace }
+.tick-slot { position: relative; flex: 1; min-width: 12ch; height: 1.5em; font: 16px monospace; text-align: right }
 #tick { position: absolute; inset: 0; contain: strict; white-space: nowrap; line-height: 1.5 }
 #rules { margin: 10px 0 }
 #rules div { display: grid; grid-template-columns: 18px minmax(0,1fr) repeat(4, 24px); align-items: center; gap: 2px; margin: 4px 0 }
@@ -86,6 +98,10 @@ a { color: #ddd }
   gap: 4px; align-items: center; padding: 2px 3px; font-size: 13px;
 }
 .trace { border-top: 1px solid #282828 }
+.trace span { cursor: grab; user-select: none; touch-action: none }
+.trace span:is(:hover,:focus-visible) { text-decoration: underline }
+.trace.drop-target { outline: 1px solid #52baff; outline-offset: -1px }
+#trigger-source { max-width: 145px }
 .trace canvas, .wave-ruler canvas { width: 100%; height: 32px; cursor: crosshair }
 .wave-ruler { position: sticky; top: 0; z-index: 1; padding-block: 0; color: #ccc; background: black }
 .wave-ruler span { grid-column: 1 / 3; font: 12px monospace }
@@ -116,7 +132,6 @@ aside > * { flex-shrink: 0 }
   .detail-space { flex-basis: 288px }
 }
 @media (min-width: 901px) and (max-height: 1030px) {
-  aside .tick-slot { position: absolute; top: 6px; right: 10px; text-align: right }
   aside h2 { margin: 4px 0 2px; padding-top: 2px }
   aside #rules { margin: 4px 0 }
   aside #rules div { margin: 2px 0 }
@@ -129,7 +144,7 @@ aside > * { flex-shrink: 0 }
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); height: auto }
   aside { border: 0; width: min(100%, 600px); justify-self: center }
-  .workspace { grid-area: 1 / 1; height: calc(70vw + 240px); grid-template-rows: auto minmax(0, 1fr) 205px; border-bottom: 1px solid #444 }
+  .workspace { grid-area: 1 / 1; height: calc(70vw + 272px); grid-template-rows: auto minmax(0, 1fr) 237px; border-bottom: 1px solid #444 }
   .workspace.collapsed { height: calc(70vw + 70px) }
   #cells button { font-size: clamp(9px, 2.5vw, 14px) }
 }
@@ -198,7 +213,7 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 #cells { user-select: none }
 #cells > button.range { outline: 2px solid #52baff; outline-offset: -2px }
 @media (max-width: 900px) {
-  .workspace { height: calc(70vw + 342px) }
+  .workspace { height: calc(70vw + 400px); grid-template-rows: auto minmax(0,1fr) 263px }
   .workspace.collapsed { height: calc(70vw + 165px) }
 }
 #cells[hidden] { display: none }

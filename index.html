@@ -24,8 +24,16 @@
       <h1>NCG 2D LUT</h1>
       <div class="controls">
         <button id="play">run</button><button id="step">step</button><button id="reset">reset</button>
-        <label>delay <input id="delay" type="number" min="0" max="10000" value="0" title="0 ms で高速実行"> ms</label>
         <span class="tick-slot"><output id="tick">tick 0</output></span>
+        <div class="delay-control">
+          <button id="delay-less" aria-label="実行速度の目盛りを左へ">−</button>
+          <div class="speed-track">
+            <input id="delay-scale" type="range" step="any" aria-label="実行速度" title="0で自動実行。端に寄せると目盛りを移動">
+          </div>
+          <button id="delay-more" aria-label="実行速度の目盛りを右へ">＋</button>
+          <input id="delay" type="number" min="0" max="500" value="0" aria-label="実行速度の値" title="0で自動実行">
+          <select id="delay-unit" aria-label="実行速度の単位"><option>ms/tick</option><option>tick/frame</option></select>
+        </div>
       </div>
       <h2>cell <span id="selected"></span></h2>
       <div class="presets" role="group" aria-label="セル全体のプリセット">
@@ -103,6 +111,17 @@
           <select id="add-wave"></select>
           <button id="cancel-wave" hidden>選択をやめる</button>
           <button id="clear-wave">履歴消去</button>
+          <select id="trigger-source" aria-label="トリガー信号"></select>
+          <select id="trigger-edge" aria-label="検出する変化" hidden>
+            <option value="r">↑ 立ち上がり</option>
+            <option value="f">↓ 立ち下がり</option>
+            <option value="b">↕ 両方</option>
+          </select>
+          <button id="rearm" hidden>再待機</button>
+          <label class="wave-window">表示幅
+            <input id="wave-window" type="range" min="4" max="512" value="32" aria-label="波形の表示tick数">
+            <input id="wave-count" type="number" min="4" max="512" value="32" aria-label="波形の表示tick数を入力"> tick
+          </label>
         </div>
         <div id="traces"></div>
       </div>

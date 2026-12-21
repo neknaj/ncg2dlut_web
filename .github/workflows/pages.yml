@@ -25,6 +25,11 @@ jobs:
           path: ncg2dlut_wat
       - uses: actions/checkout@v6
         with:
+          repository: neknaj/ncg2dlut_rs
+          ref: a47776ac930ec71f397b7bba88a9ae5aa925fb02
+          path: ncg2dlut_rs
+      - uses: actions/checkout@v6
+        with:
           repository: neknaj/ncg2dlut_vcs
           ref: 6fc24d73ecf5862cfbe3851921a263d5c92b91a7
           path: ncg2dlut_vcs
@@ -39,6 +44,8 @@ jobs:
       - run: cargo +1.99.1 install wasm-bindgen-cli --version 0.2.129 --locked
       - run: npm --prefix ncg2dlut_wat ci
       - run: npm --prefix ncg2dlut_web ci
+      - run: npm --prefix ncg2dlut_rs test
+      - run: npm --prefix ncg2dlut_web run events:local
       - run: npm --prefix ncg2dlut_web run test:local
       - run: npm --prefix ncg2dlut_web run build
       - uses: actions/upload-pages-artifact@v4
