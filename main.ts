@@ -423,7 +423,8 @@ async function start(width: number, height: number,
       else history.replaceState(null, "", location.pathname + location.search);
       synced = true;
       share.disabled = !hash;
-      share.title = hash ? "" : "大きな回路は .ncg2dlut または Bundle で共有";
+      share.title = hash ? "現在の回路と I/O・波形の設定を共有。編集履歴の共有には Git Bundle を使用" :
+        "大きな回路は .ncg2dlut または Git Bundle で共有";
       checkpoint.disabled = !local;
       if (label && local) report("履歴に記録しました");
     }).catch(error => { if (id === revision) fail(error); });

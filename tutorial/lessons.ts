@@ -73,9 +73,9 @@ export const lessons:Lesson[]=[
     {target:"#versions",text:"「履歴・分岐」を開く。「分岐の先頭へ」で「main」と「試作」を切り替え、それぞれの最新版を確認する。"},
   ]},
   {name:"回路を保存・共有する",steps:[
-    {target:"#save",text:"「保存」を押す。回路の寸法と各セルの設定を収めた .ncg2dlut ファイルがダウンロードされる。"},
-    {target:"#share",text:"「URLをコピー」を押す。コピーした URL を別のブラウザーで開くと、同じ回路を実行できる。"},
-    {target:"#versions",text:"編集履歴を含めて共有するには、「履歴・分岐」を開く。"},
+    {target:"#save",text:"「保存」で回路を .ncg2dlut ファイルに書き出す。「読込」でこのファイルを開くと、元の回路とは別のプロジェクトとして編集できる。"},
+    {target:"#share",text:"「URLをコピー」を押す。同じブラウザーに元の版が残っていれば、その履歴を参照できる。別の環境ではコピー時点の回路が新しいプロジェクトとして開く。"},
+    {target:"#versions",text:"分岐やメモを含む編集履歴を別の環境に移すため、「履歴・分岐」を開く。"},
     {target:"#history details summary",text:"「Git Bundle で履歴を保存・取り込み」を展開する。"},
     {target:"#bundle",text:"「編集中のプロジェクトの全履歴を保存 (.bundle)」を押す。すべての分岐と編集履歴を含むファイルがダウンロードされる。"},
   ]},
