@@ -1,9 +1,11 @@
 import { historyLayout, type HistoryLine } from "../ncg2dlut_vcs/index.ts";
-import { address, fragment, type createBinary, type Design } from "./binary.ts";
+import { address, fragment, maxBytes } from "./binary.ts";
 import { catalog, changeProject, derive, key, localBytes, type CatalogEntry } from "./history.ts";
+import { validateHistory } from "./history-image.ts";
+import { firstCell, historyPixels } from "./history-preview.ts";
 import { groupProjects, projectList, projectTime, projectEntry, setupSort } from "./project-list.ts";
 import { loadLut } from "@neknaj/ncg2dlut-wat";
-import { previewGlyph, wiringOnly } from "./editor.ts";
+import { previewGlyph } from "./editor.ts";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -13,14 +15,16 @@ const time = new Intl.DateTimeFormat("ja-JP", {
 });
 const short = (id: string) => id.slice(0, 6);
 const color = (lane: number) => "hsl(" + (200 + 137 * lane) % 360 + " 80% 68%)";
+const versionFragment = (bytes: Uint8Array) => bytes.length > maxBytes ? "" : fragment(new Uint8Array(bytes));
 let generation = 0;
 
 const lutApi = loadLut();
-function preview(board: Design, api: Awaited<typeof lutApi>) {
+function preview(board: Awaited<ReturnType<typeof validateHistory>>, api: Awaited<typeof lutApi>, signal: AbortSignal) {
   const view = el("version-map");
   const {width, height, luts} = board;
-  const first = Math.max(0,luts.findIndex(lut=>lut!==0n));
+  const first = firstCell(luts);
   const symbols=new Map<bigint,ReturnType<typeof previewGlyph>>();
+  let canvas: HTMLCanvasElement | undefined;
   function draw(actual:boolean, focusX=first%width+.5, focusY=Math.floor(first/width)+.5) {
     view.onscroll=null;
     view.replaceChildren();
@@ -40,38 +44,43 @@ function preview(board: Design, api: Awaited<typeof lutApi>) {
       draw(!actual,(e.clientX-r.left)/pitch,(e.clientY-r.top)/pitch);
     };
     if (pitch<10) {
-      // Keep long, narrow circuits legible even when a row is subpixel.
-      const canvas=layer.appendChild(document.createElement("canvas"));
-      canvas.width=Math.ceil(width*pitch*2);canvas.height=Math.ceil(height*pitch*2);
-      canvas.style.cssText="display:block;width:100%;height:100%";
-      const ctx=canvas.getContext("2d")!;
-      const size=Math.max(1,2*pitch-Number(pitch>=3));
-      const wire=new Map<bigint,boolean>();
-      for (let i=0;i<luts.length;i++) {
-        if (!luts[i]) continue;
-        if (!wire.has(luts[i]) && wire.size<512) wire.set(luts[i],wiringOnly(luts[i],api));
-        ctx.fillStyle=wire.get(luts[i]) ? "#76c6ff" : "#f2ad57";
-        ctx.fillRect((i%width)*pitch*2,Math.floor(i/width)*pitch*2,size,size);
+      const w = Math.ceil(width*pitch*2), h = Math.ceil(height*pitch*2);
+      if (!canvas || canvas.width !== w || canvas.height !== h) {
+        canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        canvas.style.cssText = "display:block;width:100%;height:100%";
+        const ctx = canvas.getContext("2d")!;
+        const frame = ctx.createImageData(w,h);
+        void historyPixels(board, frame, pitch, api, signal).then(() => {
+          if (!signal.aborted) ctx.putImageData(frame,0,0);
+        }).catch(e => { if (!signal.aborted) el("history-status").textContent = String(e); });
       }
+      layer.append(canvas);
       return;
     }
     // At 100% build only the cells visible in the scroll window.
+    const items: HTMLElement[] = [];
+    let bounds = "";
     function windowCells(){
-      const fragment=document.createDocumentFragment();
       const right=Math.min(width,Math.ceil((view.scrollLeft+view.clientWidth)/pitch));
       const bottom=Math.min(height,Math.ceil((view.scrollTop+view.clientHeight)/pitch));
-      const left=Math.floor(view.scrollLeft/pitch);
-      for(let y=Math.floor(view.scrollTop/pitch);y<bottom;y++) for(let x=left;x<right;x++){
-        const item=fragment.appendChild(document.createElement("i"));
+      const left=Math.max(0,Math.floor(view.scrollLeft/pitch));
+      const top=Math.max(0,Math.floor(view.scrollTop/pitch));
+      const next = [left,top,right,bottom].join();
+      if (bounds === next) return;
+      bounds = next;
+      let count = 0;
+      for(let y=top;y<bottom;y++) for(let x=left;x<right;x++){
+        const item=items[count++] ??= layer.appendChild(document.createElement("i"));
         item.style.cssText="left:"+x*pitch+"px;top:"+y*pitch+"px;width:"+pitch+"px;height:"+pitch+"px";
         const lut=luts[y*width+x];
-        if (!lut) continue;
+        if (!lut) { item.removeAttribute("title"); continue; }
         const symbol=symbols.get(lut) ?? previewGlyph(lut,api);
         if (symbols.size<512) symbols.set(lut,symbol);
         item.style.backgroundImage=symbol.image;
         item.title="("+(x+1)+", "+(y+1)+")\n"+symbol.description;
       }
-      layer.replaceChildren(fragment);
+      while (items.length > count) items.pop()!.remove();
     }
     view.onscroll=windowCells;
     windowCells();
@@ -126,8 +135,7 @@ function graph(lines: HistoryLine[], start: number, end: number, colors: Map<str
   return {svg, width};
 }
 
-export async function browse(codec: Awaited<ReturnType<typeof createBinary>>, local: string | null,
-    saved: () => boolean) {
+export async function browse(local: string | null, saved: () => boolean) {
   const dialog = el<HTMLDialogElement>("history");
   const entries = el("entries"), projects = el("projects"), status = el("history-status");
   const search = el<HTMLInputElement>("project-search"), link = el<HTMLAnchorElement>("open-version");
@@ -156,7 +164,16 @@ export async function browse(codec: Awaited<ReturnType<typeof createBinary>>, lo
     if (index>=0) page(index);
   }
   tips.onchange=()=>jump(tips.value);
-  let selected: CatalogEntry | undefined, serial = 0;
+  let selected: CatalogEntry | undefined;
+  let pending: AbortController | undefined;
+  function clearPreview() {
+    pending?.abort();
+    pending = undefined;
+    const map = el("version-map");
+    map.onscroll = null;
+    map.replaceChildren();
+    button("map-fit").onclick = button("map-normal").onclick = null;
+  }
   let mode: "branch" | "orphan" = "branch";
   const fail = (e: unknown) => { status.textContent = String(e); };
   function cancel() {
@@ -166,7 +183,9 @@ export async function browse(codec: Awaited<ReturnType<typeof createBinary>>, lo
   function select(line: HistoryLine) {
     const row = byId.get(line.id)!;
     selected = row;
-    const token = ++serial;
+    clearPreview();
+    pending = new AbortController();
+    const {signal} = pending;
     cancel();
     link.removeAttribute("href");
     branch.disabled = orphan.disabled = true;
@@ -185,21 +204,19 @@ export async function browse(codec: Awaited<ReturnType<typeof createBinary>>, lo
       go.onclick=()=>jump(id);
     }
     el("version-caption").textContent = "読込中…";
-    el("version-map").replaceChildren();
     status.textContent = "";
-    const valid = () => generation === request && serial === token && dialog.open;
+    const valid = () => generation === request && !signal.aborted && dialog.open;
     void localBytes(key(row)).then(async bytes => {
       if (!valid()) return;
-      const board = codec.decode(bytes);
-      const api=await lutApi;
+      const [board, api] = await Promise.all([validateHistory(bytes,signal), lutApi]);
       if (!valid()) return;
-      preview(board,api);
+      preview(board,api,signal);
       el("version-caption").textContent = board.width + " × " + board.height + "　" +
         new Date(row.time).toLocaleString("ja-JP") + "　" + short(row.id);
       if (inBin) return;
       link.href = address(key(row), "") + (row.view ?? "");
       branch.disabled = orphan.disabled = false;
-      const hash = await fragment(new Uint8Array(bytes));
+      const hash = await versionFragment(bytes);
       if (valid()) link.href = address(key(row), hash) + (row.view ?? "");
     }).catch(e => { if (valid()) fail(e); });
   }
@@ -279,10 +296,9 @@ export async function browse(codec: Awaited<ReturnType<typeof createBinary>>, lo
     link.hidden = inBin;
     if (!filtered.length) {
       repo = "";
-      serial++;
+      clearPreview();
       selected = undefined;
       entries.replaceChildren();
-      el("version-map").replaceChildren();
       projects.textContent = inBin && !count ? "ごみ箱は空です" : "該当する回路がありません";
     } else if (!filtered.some(p=>p.repo===repo)) {
       project(filtered.find(p=>p.repo===current)?.repo ?? filtered[0].repo);
@@ -339,7 +355,7 @@ export async function browse(codec: Awaited<ReturnType<typeof createBinary>>, lo
     try {
       const source = selected;
       const item = await derive(source, mode, name.value);
-      const next = address(key(item), await fragment(new Uint8Array(item.bytes))) + (source.view ?? "");
+      const next = address(key(item), await versionFragment(item.bytes)) + (source.view ?? "");
       if (hash !== location.hash || !saved() || !dialog.open || generation !== request) return;
       dialog.close();
       location.hash = next;
@@ -363,10 +379,5 @@ export async function browse(codec: Awaited<ReturnType<typeof createBinary>>, lo
   status.textContent = "";
   dialog.showModal();
   listProjects();
-  dialog.onclose=()=>{
-    const map=el("version-map");
-    map.onscroll=null;
-    map.replaceChildren();
-    button("map-fit").onclick=button("map-normal").onclick=null;
-  };
+  dialog.onclose = clearPreview;
 }

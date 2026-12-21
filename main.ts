@@ -823,10 +823,10 @@ download.onclick = async () => {
 };
 async function browse(bundle?: File) {
   try {
-    const [[,codec], ui] = await Promise.all([api, import("./projects.ts")]);
+    const ui = await import("./projects.ts");
     download.disabled = !synced || !params().has("l");
     const saved = () => synced || welcome.open;
-    await ui.browse(codec, params().get("l"), saved);
+    await ui.browse(params().get("l"), saved);
     receiving ??= Promise.all([api, import("./receive.ts")]).then(([[, codec], ui]) =>
       ui.setupReceive(codec, saved));
     await (await receiving)(bundle);
