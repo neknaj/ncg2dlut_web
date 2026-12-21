@@ -13,7 +13,9 @@ Node.js 24 を使用し、このリポジトリ、ncg2dlut_wat、ncg2dlut_vcs �
 - `npm run dev` と `npm run build` は npm パッケージ `@neknaj/ncg2dlut-rs` からイベント駆動版の Wasm、JS、ライセンスを取得する。Pages でも同じバージョンを使用する。
 - [ncg2dlut_rs](https://github.com/neknaj/ncg2dlut_rs) の変更を試す場合は、同じ親ディレクトリに配置し、開発サーバーの起動後に別の端末で `npm run events:local` を実行する。ブラウザーを再読み込みするとローカル版に切り替わる。
 
-通常は WAT 版を使用する。[イベント駆動版](https://neknaj.github.io/ncg2dlut_web/?runtime=events) は URL の `?runtime=events` で選択する。試作版では初期化時のメモリ使用量を考慮し、65,536セルまでを対象とする。実行中に LUT が変わると全出力を WAT 版に引き継ぎ、リセット時に回路を再解析する。tick 表示にポインターを合わせると現在の実行方式を確認できる。
+65,536セル以下の回路では Rust 版を優先する。盤面の表示から250 ms経過しても読み込みが続く場合は WAT 版で実行を開始する。Rust 版の準備時に全セルの出力が LOW なら境界入力を保って切り替える。実行中に LUT が変わると WAT 版へ状態を引き継ぐ。「高速モードで再起動」は入力・出力・波形・tick を初期化して Rust 版で再開する。
+
+左上の「実行」で方式を選ぶ。WAT を選ぶと URL に `?runtime=wat` を付ける。従来の `?runtime=events` も使用できる。65,536セルを超える回路、Rust 版の読み込み・初期化に失敗した場合は WAT 版で実行する。
 
 VCS のビルドには Rust 1.99.1、wasm32-unknown-unknown ターゲット、wasm-bindgen-cli 0.2.129 を使用する。`npm run dev`、`npm test`、`npm run build` は VCS の Wasm を自動生成する。開発版は隣の WAT と VCS のソースを参照する。公開済みの WAT 0.2.0 には必要な API がない。Pages ではワークフローで指定した WAT と VCS のコミットをビルドする。
 

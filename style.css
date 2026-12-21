@@ -7,6 +7,9 @@ aside { background: #0b0b0b; overflow: auto; padding: 6px 10px; border-right: 4p
 .test { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 3px 10px; margin-top: 8px }
 #error:empty { display: none }
 h1, h2 { font-size: 18px; font-weight: 600; margin: 0 0 5px }
+.sim-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 14px; margin-bottom: 5px; min-height: 25px }
+#runtime { field-sizing: content; padding: 0 2px; font-size: 14px }
+#restart-fast { font-size: 14px; padding: 0 4px; color: #8fd7ff; border-color: #477b95 }
 h2 { border-top: 1px solid #444; margin-top: 12px; padding-top: 5px }
 .truth h2 { display: inline-block; margin: 8px 8px 0 0; border: none; font-size: 15px }
 button, select, input { border: 1px solid #777; border-radius: 3px; font: 600 15px "Klee One", serif; background: #212121; color: white; padding: 1px 7px; line-height: 1.5 }

@@ -22,6 +22,15 @@
   <main>
     <aside>
       <h1>NCG 2D LUT</h1>
+      <div class="sim-title">
+        <label>実行 <select id="runtime" aria-label="実行方式">
+          <option value="events">Rust</option>
+          <option value="wat">WAT</option>
+          <option value="loading" disabled hidden>Rust 読込中</option>
+          <option value="edited" disabled hidden>WAT（一時）</option>
+        </select></label>
+        <button id="restart-fast" hidden title="入力・出力・波形・tick を初期化し、現在の回路を Rust 版で再実行">高速モードで再起動</button>
+      </div>
       <div class="controls">
         <button id="play">run</button><button id="step">step</button><button id="reset">reset</button>
         <span class="tick-slot"><output id="tick">tick 0</output></span>

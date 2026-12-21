@@ -31,3 +31,29 @@ try {
   event.dispose();
   dense.dispose();
 }
+
+const switching = await createCircuit(1, 1, EventCircuit);
+switching.setLut(1, 1, 0x2222222200000000n);
+switching.setInput("left", 1, true);
+switching.step();
+switching.selectWat();
+assert.equal(switching.getState(1, 1), 2);
+assert.equal(switching.selectEvents(EventCircuit), false);
+assert.equal(switching.eventMode, false);
+switching.reset();
+assert.equal(switching.eventMode, true);
+switching.selectWat();
+switching.setInput("left", 1, true);
+assert.equal(switching.selectEvents(EventCircuit), true);
+switching.step();
+assert.equal(switching.getOutput("right", 1), true);
+switching.dispose();
+
+let failures = 0;
+class Failing { constructor() { throw new Error("initialization failed"); } }
+const fallback = await createCircuit(1, 1, Failing, () => failures++);
+fallback.setLut(1, 1, 0x1111111111111111n);
+fallback.stepN(2);
+assert.equal(failures, 1);
+assert.equal(fallback.eventMode, false);
+assert.equal(fallback.getState(1, 1), 1);

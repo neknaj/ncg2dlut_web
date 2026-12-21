@@ -15,7 +15,7 @@ interface Events {
 }
 type EventFactory = new (w: number, h: number, luts: BigUint64Array) => Events;
 
-// The optional Rust artifact is loaded only for the event runtime.
+// Fetch the Rust artifact only for boards using the event runtime.
 export async function loadEvents(): Promise<EventFactory> {
   const url = new URL("./rs/events.js", location.href);
   const module = await import(/* @vite-ignore */ url.href);
@@ -29,7 +29,8 @@ function checkIndex(value: number, limit: number) {
   }
 }
 
-export async function createCircuit(width: number, height: number, Engine?: EventFactory) {
+export async function createCircuit(width: number, height: number, Engine?: EventFactory,
+    onCompileError?: (error: unknown) => void) {
   checkIndex(width, 0xffffffff);
   checkIndex(height, 0xffffffff);
   const stride = width + 2;
@@ -107,7 +108,15 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   }
 
   function advance() {
-    if (compile) startEvents();
+    if (compile) {
+      try { startEvents(); }
+      catch (error) {
+        if (!onCompileError) throw error;
+        useWat();
+        Engine = undefined;
+        onCompileError(error);
+      }
+    }
     if (events) {
       events.stepN(1);
       lastCell = -1;
@@ -118,12 +127,34 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     [current, next] = [next, current];
   }
 
+  function useWat() {
+    materialize();
+    events?.free();
+    events = undefined;
+    compile = false;
+  }
+
   return {
     width, height,
     // Read the active buffer once per paint. step() swaps its identity.
     get layoutRevision() { return layoutRevision; },
     get states(): Readonly<Uint8Array> { materialize(); return current; },
     get eventMode() { return compile || !!events; },
+    selectWat() {
+      useWat();
+      Engine = undefined;
+    },
+    selectEvents(factory: EventFactory) {
+      if (events || compile) return true;
+      Engine = factory;
+      // Only the interior must be LOW. startEvents replays held inputs.
+      for (let y = 1; y <= height; y++) {
+        const row = y * stride + 1;
+        if (current.subarray(row, row + width).some(Boolean)) return false;
+      }
+      compile = true;
+      return true;
+    },
     dispose() { events?.free(); events = undefined; },
     get occupied(): Readonly<Uint8Array> { return occupied; },
     getLut(x: number, y: number) {
@@ -137,9 +168,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       if (events && luts.getBigUint64(pos, true) !== lut) {
         // The event compiler assumes initial LOW. Continue arbitrary edited
         // states in the dense runtime until reset instead of losing pulses.
-        materialize();
-        events.free();
-        events = undefined;
+        useWat();
       }
       luts.setBigUint64(pos, lut, true);
       const active = Number(lut !== 0n);

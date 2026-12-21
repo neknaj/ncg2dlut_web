@@ -64,18 +64,27 @@ function fail(error: unknown) {
 async function start(width: number, height: number,
     previous?: { width: number; configs: Rule[][] }, restored?: Design, analyzer?: string | null) {
   const token = ++revision;
-  const requested = new URLSearchParams(location.search).get("runtime") === "events";
-  const engine = requested && width * height <= 65536
-    ? await loadEvents().catch(() => undefined) : undefined;
-  const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height, engine), api]);
+  const supported = width * height <= 65536;
+  let preferRust = supported && new URLSearchParams(location.search).get("runtime") !== "wat";
+  const preload = preferRust ? loadEvents().catch(() => undefined) : undefined;
+  const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height, undefined, error => {
+    preferRust = false;
+    console.warn(error);
+    report("Rust 版の初期化に失敗したため WAT で実行");
+  }), api]);
   if (token !== revision) return;
-  if (requested && !engine) report("イベント駆動版を利用できないためWAT版で実行");
   const cache = new Map<bigint, Rule[]>();
   const configs = restored ? restored.luts.map(lut => {
     if (!cache.has(lut)) cache.set(lut, fromLut(lut, lutApi));
     return cache.get(lut)!;
   }) : layout(width, height, previous);
   dispose?.();
+  const runtime = document.querySelector<HTMLSelectElement>("#runtime")!;
+  const fast = document.querySelector<HTMLButtonElement>("#restart-fast")!;
+  runtime.options[0].disabled = !supported;
+  runtime.title = supported ? "実行方式を選択" : "65,536セルを超える回路は WAT で実行";
+  let loading = !!preload, request = 0;
+  let currentMode = "";
   form.querySelector<HTMLInputElement>("#width")!.valueAsNumber = width;
   form.querySelector<HTMLInputElement>("#height")!.valueAsNumber = height;
   const board = document.querySelector<HTMLElement>("#cells")!;
@@ -147,9 +156,11 @@ async function start(width: number, height: number,
 
   function render(record = true) {
     showTick("tick " + ticks, !running);
-    if (requested) {
-      const name = circuit.eventMode ? "Rust / Wasm" : "WAT";
-      if (tick.getAttribute("title") !== name) tick.setAttribute("title", name);
+    const mode = loading ? "loading" : circuit.eventMode ? "events" : preferRust ? "edited" : "wat";
+    if (currentMode !== mode) {
+      currentMode = runtime.value = mode;
+      fast.hidden = mode !== "edited";
+      tick.title = circuit.eventMode ? "Rust / Wasm" : "WAT";
     }
     if (!cells.overview) visible.forEach(i => {
       const { button, side, index, high } = ports[i];
@@ -218,7 +229,7 @@ async function start(width: number, height: number,
     step.disabled = true;
   }
 
-  dispose = () => { hideWarning(); stop(); cells.dispose(); waves.dispose(); circuit.dispose(); };
+  dispose = () => { request++; hideWarning(); stop(); cells.dispose(); waves.dispose(); circuit.dispose(); };
   function snapshot(): Design {
     const luts = configs.map((_, i) => circuit.getLut(i % width + 1, Math.floor(i / width) + 1));
     return { width, height, luts };
@@ -324,13 +335,54 @@ async function start(width: number, height: number,
     if (running) run();
     else stop();
   };
-  document.querySelector<HTMLButtonElement>("#reset")!.onclick = () => {
+  function reset() {
     hideWarning();
     circuit.reset();
     for (const port of ports) port.high = false;
     ticks = 0;
     waves.clear();
     render();
+  }
+  document.querySelector<HTMLButtonElement>("#reset")!.onclick = reset;
+  fast.onclick = () => {
+    reset();
+    if (!running) {
+      running = true;
+      run();
+    }
+  };
+  function setPreference(rust: boolean) {
+    preferRust = rust;
+    const url = new URL(location.href);
+    if (rust) url.searchParams.delete("runtime");
+    else url.searchParams.set("runtime", "wat");
+    history.replaceState(null, "", url);
+  }
+  runtime.onchange = async () => {
+    const id = ++request;
+    if (running && frame === undefined && timer === undefined) run();
+    if (runtime.value === "wat") {
+      loading = false;
+      circuit.selectWat();
+      setPreference(false);
+      render(false);
+      return;
+    }
+    loading = true;
+    render(false);
+    const factory = await loadEvents().catch(() => undefined);
+    if (id !== request) return;
+    loading = false;
+    if (!factory) {
+      report("Rust 版を読み込めなかったため WAT で実行");
+    } else if (circuit.selectEvents(factory)) {
+      setPreference(true);
+    } else if (confirm("Rust への切り替えには reset が必要です。入力・出力・波形・tick を初期化しますか？")) {
+      setPreference(true);
+      reset();
+      return;
+    } else if (!preferRust) circuit.selectWat();
+    render(false);
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -367,7 +419,25 @@ async function start(width: number, height: number,
   render();
   syncLink();
   restart = run;
-  if (running) run();
+  // Show the board immediately. A slow network must not block simulation.
+  if (!preload) {
+    if (running) run();
+    return;
+  }
+  const id = request;
+  const timerId = window.setTimeout(() => {
+    if (id === request && running && frame === undefined && timer === undefined) run();
+  }, 250);
+  const factory = await preload;
+  clearTimeout(timerId);
+  if (id !== request) return;
+  loading = false;
+  if (!factory) {
+    preferRust = false;
+    report("Rust 版を読み込めなかったため WAT で実行");
+  } else circuit.selectEvents(factory);
+  render(false);
+  if (running && frame === undefined && timer === undefined) run();
 }
 
 async function open(source?: File) {
