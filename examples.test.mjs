@@ -3,10 +3,174 @@ import {readFile} from "node:fs/promises";
 import init, {EventCircuit} from "@neknaj/ncg2dlut-rs";
 import {createCircuit} from "./circuit.ts";
 import {fixtures,pattern,openExample} from "./examples.ts";
-import decoder, {Raster,Strip} from "./decoder/pkg/decoder.js";
+import decoder, {Raster,Strip,Ps2,TextLcd} from "./decoder/pkg/decoder.js";
+import {readIO,writeIO} from "./io-config.ts";
+import {createBinary,fragment,unpack} from "./binary.ts";
+import {portConnections} from "./ports.ts";
 
 await init({module_or_path:await readFile(new URL(import.meta.resolve("@neknaj/ncg2dlut-rs/events.wasm")))});
 await decoder({module_or_path:await readFile(new URL("./decoder/pkg/decoder_bg.wasm",import.meta.url))});
+const binary=await createBinary();
+
+const pins=new Map(["left","right"].flatMap(side=>Array.from({length:4},(_,i)=>
+  [side[0].toUpperCase()+(i+1),{side,index:i+1}])));
+const uart="uart.tx-R1.rx-L1.bit-4", serial="uart.tx-R1.bit-8";
+for (const invalid of [
+  uart+"~"+uart, "ps2key.clk-L1.data-L1", "ps2key.clk-L2.data-L1~"+uart,
+  uart+".hz-2000~"+serial+".ms-1", uart+".hz-1000.hz-2000", "clock.hz-1000.sync-0.sync-1",
+  "spk.d0-L1", "ps2mouse.clk-L1.data-L9", "uart.tx-R1.bit-0", "__proto__",
+]) assert.throws(()=>readIO(invalid,pins),invalid);
+for (const valid of [
+  uart+"~"+serial, uart+".hz-8000~"+serial+".us-125", "clock.hz-2000.sync-0",
+  "spk.d0-L1.hz-8000.dac-1.lp-4000~"+uart, uart+".ns-62_5",
+]) {
+  const setup=readIO(valid,pins);
+  const encoded=writeIO(setup.items,setup.clock,setup.sync);
+  assert.deepEqual(readIO(encoded,pins),setup);
+  assert.equal((encoded.match(/\.(hz|ms|us|ns)-/g)??[]).length,Number(!!setup.clock));
+}
+
+function wireLcd(circuit,fixture) {
+  const combined=fixture.id==="ps2lcd", keyboard=fixture.id==="keylcd";
+  const connected=[];
+  for(const side of ["up","right","down","left"]){
+    const n=side==="up"||side==="down"?circuit.width:circuit.height;
+    for(let i=1;i<=n;i++){
+      const pin=side[0].toUpperCase()+i;
+      const {input,output}=portConnections(circuit,side,i);
+      if(input) connected.push("i"+pin);
+      if(output) connected.push("o"+pin);
+    }
+  }
+  assert.deepEqual(connected.sort(),[...fixture.pins].sort(),"LCD circuit boundary");
+  const tx=new Ps2(4), mouse=combined?new Ps2(4):undefined, lcd=new TextLcd();
+  let text="";
+  const inputs=fixture.pins.slice(0,-6).map(pin=>Number(pin.slice(2)));
+  const positions=fixture.pins.slice(-6).map(pin=>Number(pin.slice(2)));
+  function send(device,offset) {
+    const pair=device.drive();
+    circuit.setInput("right",inputs[offset],!!(pair&1));
+    circuit.setInput("right",inputs[offset+1],!!(pair&2));
+  }
+  function run(ticks=0) {
+    for(let i=0;i<ticks;i++){
+      send(tx,0);
+      if (mouse) send(mouse,2);
+      circuit.step();
+      let data=0;
+      for (let j=0;j<6;j++) data|=Number(circuit.getOutput("left",positions[j]))<<j;
+      lcd.sample(data);
+    }
+    text=lcd.take()||text;
+    return text.split("\n").map(row=>row.trimEnd()).join("\n");
+  }
+  function type(code) {assert(tx.key(code,true));assert(tx.key(code,false));}
+  try {
+    if(combined) {
+      assert.equal(run(2600),"\nX=+0000 Y=+0000");
+      for (const ch of "ABCDEFGHIJKLMNOPQ") type("Key"+ch);
+      assert(mouse.motion(350,-290,1));
+      assert.equal(run(6900),"BCDEFGHIJKLMNOPQ\nX=+0350 Y=-0290");
+      type("Escape");
+      assert.equal(run(2900),"\nX=+0350 Y=-0290");
+      type("ArrowUp");
+      for (const ch of "NCG") type("Key"+ch);
+      type("Digit2");
+      assert(mouse.motion(-351,291,0));
+      assert.equal(run(5200),"            NCG2\nX=-0001 Y=+0001");
+    } else if(keyboard) {
+      for(const n of "HELLO") type("Key"+n);
+      type("Enter");
+      type("Digit1");
+      type("Digit2");
+      type("Digit3");
+      assert.equal(run(144*9+300),"HELLO\n123");
+      type("Escape");
+      assert.equal(run(350),"\n");
+      // Test every printable row, with varying gaps, make/release, E0,
+      // and a held key. All data below is decoded from the six LCD pins.
+      const abc="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+      for (const s of [abc.slice(0,16),abc.slice(16,32),abc.slice(32)]) {
+        for(const n of s) {
+          type((/[A-Z]/.test(n)?"Key":"Digit")+n);
+          run(144+n.charCodeAt(0)%15);
+        }
+        assert.equal(run(250),s+"\n");
+        type("Escape");
+      }
+      const symbols=["Space","Comma","Period","Minus","Slash","Equal","Semicolon","Quote",
+        "Backquote","BracketLeft","BracketRight","Backslash"];
+      for (const code of symbols) type(code);
+      type("ArrowLeft");
+      type("ArrowUp");
+      for(let i=0;i<2;i++) assert(tx.key("KeyA",true));
+      tx.release();
+      assert.equal(run(3000)," ,.-/=;'`[]\\AA\n");
+    } else {
+      assert.equal(run(2400),"X=+0000\nY=+0000");
+      assert(tx.mouse(15,3,1));
+      assert.equal(run(4600),"X=+0015\nY=+0003");
+      assert(tx.mouse(2,-4,0));
+      assert.equal(run(4600),"X=+0017\nY=-0001");
+      assert(tx.mouse(-17,1,0));
+      assert.equal(run(4600),"X=+0000\nY=+0000");
+      const wrap=n=>((n+2048)&4095)-2048;
+      const show=n=>(n<0?"-":"+")+String(Math.abs(n)).padStart(4,"0");
+      let x=0,y=0;
+      for (const [dx,dy,repeats] of [
+        // Reach both signed limits, cross them, then return to the origin.
+        [-256,255,8],[0,7,1],[-1,1,1],[1,-1,1],[-256,-256,8],[0,1,1],
+        [255,-256,1],[173,-201,4],[-127,249,7],[1,-1,1],[0,0,1],
+        [244,-115,9],[-256,255,8],[37,-57,3],
+      ]) {
+        for(let i=0;i<repeats;i++){
+          assert(tx.mouse(dx,dy,i&7));
+          x=wrap(x+dx);y=wrap(y+dy);
+        }
+        assert.equal(run(4300+repeats*144),"X="+show(x)+"\nY="+show(y));
+      }
+    }
+  } finally {tx.free();mouse?.free();lcd.free();}
+}
+
+function ps2(circuit, fixture) {
+  const {items,clock}=readIO(fixture.io,pins);
+  const devices=items.map(({kind,opts,pins:[clk,data]})=>{
+    const tx=new Ps2(opts.bit);
+    assert.equal(clock.hz/opts.bit,12500);
+    if (kind==="ps2key") {
+      assert(tx.key("KeyA",true));
+      assert(tx.key("KeyA",false));
+    } else assert(tx.mouse(12,-6,1));
+    return {tx,clk,data,last:false,bits:[],expected:kind==="ps2key"?[0x1c,0xf0,0x1c]:[0x29,12,250]};
+  });
+  try {
+    for (let t=0;t<300;t++) {
+      for (const {tx,clk,data} of devices) {
+        const word=tx.drive();
+        circuit.setInput(clk.side,clk.index,!!(word&1));
+        circuit.setInput(data.side,data.index,!!(word&2));
+      }
+      circuit.step();
+      for (const d of devices) {
+        const high=circuit.getOutput("right",d.clk.index);
+        if (d.last && !high) d.bits.push(+circuit.getOutput("right",d.data.index));
+        d.last=high;
+      }
+    }
+    for (const {tx,bits,expected} of devices) {
+      assert.equal(tx.pending(),0);
+      assert.equal(bits.length,33);
+      for (const byte of expected) {
+        const frame=bits.splice(0,11);
+        assert.equal(frame[0],0);
+        assert.equal(frame[10],1);
+        assert.equal(frame.slice(1,10).reduce((a,b)=>a^b,0),1);
+        assert.equal(frame.slice(1,9).reduce((v,b,i)=>v|(b<<i),0),byte);
+      }
+    }
+  } finally { for (const {tx} of devices) tx.free(); }
+}
 
 function video(circuit, fixture) {
   const {id,frame,signals,pins}=fixture;
@@ -71,12 +235,23 @@ for (const fixture of fixtures()) {
   const sample=openExample(fixture.id);
   assert.equal(sample.name,"example: "+name.replaceAll("　"," "));
   assert.equal(sample.io,fixture.io);
-  assert(sample.design.width*sample.design.height<=4096,fixture.id+" share size");
+  const bytes=binary.encode(sample.design);
+  const link=await fragment(bytes);
+  assert(link,fixture.id+" share size");
+  assert.deepEqual(await unpack(link),bytes,fixture.id+" share round trip");
   const {width,height,luts}=fixture.design ?? pattern(samples,signals.length);
   for (const engine of [undefined,EventCircuit]) {
     const circuit=await createCircuit(width,height,engine);
     try {
       luts.forEach((lut,i)=>circuit.setLut(i%width+1,Math.floor(i/width)+1,lut));
+      if (["ps2lcd","keylcd","mouselcd"].includes(fixture.id)) {
+        wireLcd(circuit,fixture);
+        continue;
+      }
+      if (fixture.io.includes("ps2")) {
+        ps2(circuit,fixture);
+        continue;
+      }
       if (fixture.frame) {
         video(circuit,fixture);
         continue;

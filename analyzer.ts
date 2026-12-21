@@ -31,22 +31,46 @@ export function labelSuffix(labels:Map<string,string>) {
 export class Samples {
   private readonly data = new Uint8Array(sampleLimit);
   private head = 0;
+  private last = 0;
+  private run = 0;
+  revision = 0;
   length = 0;
 
   clear() {
     this.length = 0;
     this.head = 0;
+    this.run = 0;
+    this.revision++;
   }
 
   record(value: number, replace = false) {
+    // Appending an identical value to a full, constant window leaves
+    // every relative tick unchanged. The absolute tick lives in waves.
+    if (this.run === sampleLimit && value === this.last) return;
     if (replace && this.length) {
+      if (value === this.last) return;
       this.data[(this.head + this.length - 1) % sampleLimit] = value;
-    } else if (this.length < sampleLimit) {
-      this.data[this.length++] = value;
+      this.run = 1;
     } else {
-      this.data[this.head] = value;
-      this.head = (this.head + 1) % sampleLimit;
+      if (this.length < sampleLimit) {
+        this.data[this.length++] = value;
+      } else {
+        this.data[this.head] = value;
+        this.head = (this.head + 1) % sampleLimit;
+      }
+      this.run = value === this.last ? this.run + 1 : 1;
     }
+    this.last = value;
+    this.revision++;
+  }
+
+  // Chronological snapshot for protocol decoders, including ring wrap.
+  snapshot() {
+    if (!this.head) return this.data.slice(0, this.length);
+    const result = new Uint8Array(this.length);
+    result.set(this.data.subarray(this.head));
+    result.set(this.data.subarray(0, this.head), this.length - this.head);
+    return result;
   }
 
   at(index: number) {
@@ -71,11 +95,12 @@ export function readAnalyzer(value: string | null | undefined, width: number, he
     /^[rfb]/.test(trigger) && ids.length <= 512;
   const order = new Set<string>();
   const unpinned = new Set<string>();
-  let page = 0;
+  let page = 0, after = 0;
   const boundary = (id:string) => /^[io][URDL][1-9]\d{0,3}$/.test(id) &&
     Number(id.slice(2)) <= ("UD".includes(id[1]) ? width : height);
   if (valid) for (const part of ids) {
     if (/^p\d{1,4}$/.test(part)) { page = Number(part.slice(1)); continue; }
+    if (/^t\d{1,3}$/.test(part)) { after = Math.min(sampleLimit-1, Number(part.slice(1))); continue; }
     const auto = part.startsWith("a");
     const id = auto ? part.slice(1) : part;
     if (auto && !boundary(id)) continue;
@@ -87,13 +112,14 @@ export function readAnalyzer(value: string | null | undefined, width: number, he
   for (const key of automatic) order.add(key);
   const followIO = !valid || !(+flags & 4);
   return {
-    followIO, unpinned, page,
+    followIO, unpinned, page, after,
     initial: valid ? cellIndex(cell, width, height) : undefined,
     count: valid ? +count : defaultCount,
     follow: !valid || !!(+flags & 1),
     collapsed: valid && !!(+flags & 2),
     edge: valid && /^[rfb]/.test(trigger) ? trigger[0] : "r",
-    source: valid && (order.has(trigger.slice(1)) || (followIO && boundary(trigger.slice(1)))) ? trigger.slice(1) : "",
+    source: valid && (trigger.slice(1)==="ext" || order.has(trigger.slice(1)) ||
+      (followIO && boundary(trigger.slice(1)))) ? trigger.slice(1) : "",
     order: [...order],
   };
 }

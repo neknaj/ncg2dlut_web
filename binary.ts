@@ -7,7 +7,10 @@ export const maxCells = maxSide * maxSide;
 export const historyLimit = 1024 * 1024;
 export const fileLimit = header + 8 * maxCells;
 export const historyBytes = header + 8 * historyLimit;
-export const maxBytes = header + 8 * 4096;
+// Keep the wire limit fixed. Repeated LUTs can encode larger boards in
+// short URLs. Bound decompression separately, before calling the codec.
+const maxPackedBytes = header + 8 * 4096;
+export const maxBytes = header + 8 * 16384;
 
 export function address(local: string | null, hash: string) {
   return local ? "#l=" + local + (hash ? "&" + hash.slice(1) : "") : hash;
@@ -52,13 +55,13 @@ export async function fragment(bytes: Uint8Array<ArrayBuffer>) {
   if (typeof CompressionStream !== "undefined") {
     const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate"));
     const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
-    if (compressed.length < bytes.length) return "#c=z." + base64url(compressed);
+    if (compressed.length < bytes.length && compressed.length <= maxPackedBytes) return "#c=z." + base64url(compressed);
   }
-  return "#c=r." + base64url(bytes);
+  return bytes.length <= maxPackedBytes ? "#c=r." + base64url(bytes) : "";
 }
 
 export async function unpack(hash: string) {
-  if (hash.length > 5 + Math.ceil(maxBytes * 4 / 3) || !/^#c=[rz]\.[\w-]+$/.test(hash))
+  if (hash.length > 5 + Math.ceil(maxPackedBytes * 4 / 3) || !/^#c=[rz]\.[\w-]+$/.test(hash))
     throw new Error("共有URLの形式または長さが不正");
   const data = hash.slice(5);
   const bytes = Uint8Array.from(atob(data.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0));

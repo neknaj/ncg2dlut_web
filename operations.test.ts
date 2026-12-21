@@ -57,7 +57,12 @@ const large = { width: 64, height: 64, luts: Array<bigint>(4096).fill(wire) };
 const random = new BigUint64Array(4096);
 crypto.getRandomValues(random);
 const arbitrary = { ...large, luts: Array.from(random) };
-for (const design of [grid, large, arbitrary]) {
+const repeated = {width:128, height:128, luts:Array<bigint>(16384).fill(wire)};
+const noisy = new Uint8Array(49152);
+crypto.getRandomValues(noisy);
+check(await fragment(noisy)==="", "skip oversized incompressible payload");
+await rejects(()=>unpack("#c=r."+"A".repeat(44000)), "encoded URL limit");
+for (const design of [grid, large, arbitrary, repeated]) {
   const bytes = format.encode(design);
   const hash = await fragment(bytes);
   check(hash.startsWith(design === arbitrary ? "#c=r." : "#c=z."), "encoding mode");

@@ -61,11 +61,26 @@ for (let tick = 0; tick < 3 * sampleLimit; tick++) {
   }
   check(samples.length === reference.length && samples.at(-1) === reference.at(-1) &&
     reference.every((v, i) => samples.at(i) === v), "wave history tick " + tick);
+  if (tick % 37 === 0) check(samples.snapshot().every((v,i)=>v===reference[i]), "wave snapshot ring wrap");
 }
 samples.clear();
 check(samples.at(0) === undefined && samples.at(-1) === undefined, "clear wave history");
 samples.record(1, true);
 check(samples.length === 1 && samples.at(-1) === 1 && samples.at(-2) === undefined, "first paused sample");
+for (let i=1; i<sampleLimit; i++) samples.record(1);
+const steady = samples.revision;
+samples.record(1);
+samples.record(1, true);
+check(steady===samples.revision && samples.snapshot().length===sampleLimit, "steady window stays valid");
+samples.record(0, true);
+check(samples.revision!==steady && samples.at(-1)===0 && samples.at(-2)===1, "paused edit of steady window");
+for (let i=1; i<sampleLimit; i++) samples.record(1);
+check(samples.at(0)===0, "last tick of a pulse before it leaves the window");
+samples.record(1);
+check(samples.snapshot().every(v=>v===1), "last pulse left the window");
+samples.clear();
+samples.record(1);
+check(samples.snapshot().length===1, "reset a steady window");
 
 for (const n of [-65535, -256, -3, -1, 0, 1, 20, 500]) {
   check(speedValue(speedPosition(n)) === n, "speed round trip " + n);
@@ -87,6 +102,9 @@ check(ioSettings.followIO && ioSettings.page === 2 && ioSettings.source === "iL2
   ioSettings.order.slice(0,3).join() === "oR1,iL2,iL3" && ioSettings.unpinned.size === 2 &&
   !ioSettings.unpinned.has("iL3"), "automatic I/O order, pins and page");
 check(readAnalyzer("1.32.1-1.1.riL3",8,5).source === "iL3", "trigger on implicit I/O");
+check(readAnalyzer("1.512.1-1.0.fext.iR2.iL1.t320",8,5).source === "ext", "trigger on any visible external input");
+check(readAnalyzer("1.512.1-1.0.fiL3.t320",8,5).after===320 &&
+  readAnalyzer("1.512.1-1.0.fiL3.t999",8,5).after===511, "post-trigger tick count");
 const manual = readAnalyzer("1.32.1-1.5.riL3",8,5);
 check(manual.follow && !manual.followIO && !manual.source, "independent automatic groups");
 check(triggered("r",0,1) && !triggered("f",0,1) && triggered("f",1,0) && !triggered("r",1,0) &&

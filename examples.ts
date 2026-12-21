@@ -1,10 +1,25 @@
 import type {Design} from "./binary.ts";
+import {keyboardLcd,mouseLcd,ps2Lcd} from "./ps2-lcd.ts";
 import {audioPins, scaleCircuit} from "./scale.ts";
 import {dviAnimation, gradient, stripAnimation, vgaAnimation} from "./animation.ts";
 
 type Example = {id:string; name:string; io:string; signals:string[]; samples:number[]; design?:Design; delay?:number; note?:string;
-  pins?:string[]; switches?:string[]; loop?:boolean; frame?:number};
+  pins?:string[]; switches?:string[]; loop?:boolean; frame?:number; window?:number};
 const hello = "Hello, world!";
+
+function ps2(id:"keyboard"|"mouse"|"ps2"):Example {
+  const both=id==="ps2", height=both?4:2;
+  const names=both ? ["K CLK","K DATA","M CLK","M DATA"] : ["CLK","DATA"];
+  const keys="ps2key.clk-L1.data-L2.bit-8", mouse="ps2mouse.clk-L1.data-L2.bit-8";
+  return {
+    id,name:"PS/2　"+(both?"キーボードとマウス":id==="keyboard"?"キーボード":"マウス"),
+    io:"clock.hz-100000.sync-0~"+(both?keys+"~ps2mouse.clk-L3.data-L4.bit-8":id==="keyboard"?keys:mouse),
+    signals:[...names,...names.map(k=>k+" out")],samples:[],
+    pins:["iL","oR"].flatMap(side=>names.map((_,i)=>side+(i+1))),
+    design:{width:8,height,luts:Array(8*height).fill(0x2222222200000000n)},
+    note:"各 12.5 kHz　波形を低速表示",delay:2,window:512
+  };
+}
 
 // Each row sends a waveform to its left boundary. The composition of
 // the first t buffers/inverters applied to LOW equals sample t.
@@ -116,7 +131,7 @@ export function fixtures():Example[] {
       design:{width:8,height:1,luts:Array(8).fill(0x2222222200000000n)},note:"入力欄から送信"},
     {id:"blink",name:"NeoPixel　点滅",io:"ws2812b.din-L1.n-1.hi-2.low-32.hz-208",signals:["DIN"],samples:blink,
       design:repeat(blink),loop:true,note:"208 tick　1 秒周期"},
-    scale(),harmonics(),
+    ps2Lcd(),keyboardLcd(),mouseLcd(),ps2("ps2"),ps2("keyboard"),ps2("mouse"),scale(),harmonics(),
   ];
 }
 
@@ -131,11 +146,14 @@ export function openExample(id: string) {
   const pins = sample.pins ?? (samples.length ? signals.map((_, i) => "oL" + (i + 1)) : ["iL1", "oR1"]);
   const labels = pins.map((pin, i) => "!" + pin + ":" + signals[i] +
     (switches?.[i] ? "!i" + pin.slice(1) + ":" + switches[i] : "")).join("");
+  const ps2 = id==="keylcd" || id==="mouselcd" || id==="keyboard" || id==="mouse";
+  const edge = id==="ps2lcd" ? "fext" : ps2 ? "f"+pins[0] : "r";
+  const decode = id==="ps2lcd" ? ".t320" : ps2 ? ".t320~ps2,,,0,msb,"+pins.slice(0,2).join(",") : "";
   return {
     design: circuitOf(sample),
     name: "example: " + name.replaceAll("　", " "),
     io,
-    analyzer: "1.128.1-1.0.r." + pins.join(".") + labels,
+    analyzer: "1."+(sample.window??128)+".1-1.0."+edge+"." + pins.join(".") + decode + labels,
   };
 }
 

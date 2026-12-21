@@ -305,17 +305,21 @@ impl TextLcd {
         };
         let byte = hi << 4 | nibble;
         if pins & 1 != 0 {
-            self.ram[self.pos as usize] = byte;
+            let cell = &mut self.ram[self.pos as usize];
+            if matches!(self.pos, 0..=15 | 64..=79) && *cell != byte {
+                self.dirty = true;
+            }
+            *cell = byte;
             self.pos = (self.pos + 1) & 127;
         } else if byte & 128 != 0 {
             self.pos = byte & 127;
         } else if byte == 1 {
+            self.dirty |= self.ram[..16] != [32; 16] || self.ram[64..80] != [32; 16];
             self.ram.fill(32);
             self.pos = 0;
         } else if byte == 2 {
             self.pos = 0;
         }
-        self.dirty = true;
     }
     pub fn take(&mut self) -> String {
         if !self.dirty {
@@ -575,14 +579,27 @@ mod tests {
     #[test]
     fn write_lcd() {
         let mut lcd = TextLcd::new();
-        for b in [0x01, 0xc0, 0x41] {
+        fn write(lcd: &mut TextLcd, b: u8, rs: bool) {
             for nibble in [b >> 4, b & 15] {
-                let d = nibble << 2 | u8::from(b == 0x41);
+                let d = nibble << 2 | u8::from(rs);
                 lcd.sample(d | 2);
                 lcd.sample(d);
             }
         }
+        let blank = "                \n                ";
+        assert_eq!(lcd.take(), blank);
+        write(&mut lcd, 1, false);
+        write(&mut lcd, 0xc0, false);
+        assert!(lcd.take().is_empty());
+        write(&mut lcd, b'A', true);
         assert!(lcd.take().starts_with("                \nA"));
+        write(&mut lcd, 0xc0, false);
+        write(&mut lcd, b'A', true);
+        write(&mut lcd, 0xd0, false);
+        write(&mut lcd, b'B', true);
+        assert!(lcd.take().is_empty());
+        write(&mut lcd, 1, false);
+        assert_eq!(lcd.take(), blank);
     }
     #[test]
     fn resistor_arrays() {

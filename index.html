@@ -19,6 +19,15 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+  <nav id="lesson" aria-label="操作チュートリアル" hidden>
+    <button id="lesson-index" aria-haspopup="dialog">目次</button>
+    <div id="lesson-heading"><strong id="lesson-name"></strong>　<span id="lesson-number"></span></div>
+    <div id="lesson-text" aria-live="polite"></div>
+    <div id="lesson-actions">
+      <button id="lesson-prev">戻る</button><button id="lesson-next">次へ</button>
+      <button id="lesson-exit">編集を続ける</button>
+    </div>
+  </nav>
   <main>
     <aside>
       <div class="app-title">
@@ -97,6 +106,7 @@
           <button id="versions" aria-haspopup="dialog" aria-controls="history">履歴・分岐</button><button id="checkpoint">メモを残す</button>
           <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bundle,.bin,application/octet-stream">
           <button id="save">保存</button><button id="share">URLをコピー</button>
+          <button id="tutorial-open" aria-haspopup="dialog" aria-controls="tutorial">使い方</button>
           <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
         </div>
       </div>
@@ -139,6 +149,9 @@
             <option value="f">↓ 立ち下がり</option>
             <option value="b">↕ 両方</option>
           </select>
+          <label id="trigger-tail" hidden>検出後
+            <input id="trigger-after" type="number" min="0" max="511" value="0" aria-label="トリガー検出後に記録する tick 数"> tick
+          </label>
           <button id="rearm" hidden>再待機</button>
           <label class="wave-window">表示幅
             <input id="wave-window" type="range" min="4" max="512" value="32" aria-label="波形の表示tick数">
@@ -149,7 +162,7 @@
           <label>デコード <select id="decode-mode">
             <option value="auto">自動</option><option value="clock">Clock</option>
             <option value="uart">UART</option><option value="i2c">I²C</option>
-            <option value="spi">SPI</option><option value="off">OFF</option>
+            <option value="spi">SPI</option><option value="ps2">PS/2</option><option value="off">OFF</option>
           </select></label>
           <button id="decode-open" popovertarget="decode-options">設定</button>
           <div id="decode-result" tabindex="0" aria-label="デコード結果"></div>
@@ -181,7 +194,10 @@
           <span></span><output aria-label="配線の出力">0</output>
         </div>
         <p>セルを選び、出力の向きごとにルールを設定する。下の波形で入出力の変化を確認できる。</p>
-        <form method="dialog"><button value="wire">この配線を編集する</button></form>
+        <form method="dialog" class="welcome-actions">
+          <button value="wire">この配線を編集する</button>
+          <button type="button" id="welcome-tutorial" aria-haspopup="dialog">操作チュートリアル</button>
+        </form>
       </section>
       <section>
         <h3>このブラウザーの回路</h3>
@@ -195,50 +211,64 @@
     </div>
     <div id="welcome-error" role="alert"></div>
   </dialog>
+  <dialog id="tutorial" aria-labelledby="tutorial-heading">
+    <form method="dialog" class="history-heading"><h2 id="tutorial-heading">操作チュートリアル</h2><button>閉じる</button></form>
+    <p>各回を新しいタブで開く。練習した回路は「編集を続ける」でそのまま使える。</p>
+    <div id="lesson-list"></div>
+  </dialog>
   <dialog id="examples" aria-labelledby="examples-heading">
     <form method="dialog" class="history-heading"><strong id="examples-heading">作例一覧　Open example</strong><button>閉じる</button></form>
     <p>回路と I/O 設定を新しいタブで開く。reset で先頭から再生する。</p>
     <div id="example-list"></div>
   </dialog>
   <section id="io-panel" hidden>
-    <div id="io-bar"><strong>I/O</strong><span id="io-title"></span><button id="io-hide" title="接続を保って閉じる">閉じる</button></div>
-    <details id="io-config" open>
-      <summary>機器とピン設定</summary>
-      <form id="io-form">
-        <select id="io-kind" aria-label="接続する機器"></select>
-        <div id="io-fields"></div>
+    <div id="io-bar"><strong>I/O</strong><span id="io-title"></span><button id="io-add">＋ 機器を追加</button><button id="io-hide" title="接続を保って閉じる">閉じる</button></div>
+    <details id="io-base">
+      <summary>回路の時間基準 <span id="io-time-value"></span></summary>
+      <form id="io-clock">
         <div id="io-time">
           <label for="io-period">1 tick</label>
-          <input type="number" id="io-period" step="any" min="0" placeholder="任意">
+          <input type="number" id="io-period" step="any" min="0" required placeholder="時間基準">
           <select id="io-time-unit" aria-label="時間基準の単位">
             <option value="ns">ns</option><option value="us">µs</option>
             <option value="ms">ms</option><option value="hz">tick/s</option>
           </select>
+          <button>設定</button>
+          <button id="io-clear-time" type="button">解除</button>
         </div>
-        <p id="io-help"></p>
-        <p>U 上・R 右・D 下・L 左。ピン欄を選んで盤面の外周をクリック。</p>
-        <button>接続</button> <button type="button" id="io-off">切断</button>
-        <div id="io-error" role="alert"></div>
       </form>
+      <form id="io-reference" hidden>
+        <select id="io-source" aria-label="基準にする機器"></select>
+        <span id="io-cycle"></span>
+        <label><input id="io-rate" type="number" required step="any" min="0.001" max="1000000000">
+          <span id="io-rate-unit"></span>
+        </label>
+        <button>回路全体を合わせる</button>
+      </form>
+      <small>すべての機器とロジアナに共通の値を設定する。</small>
+      <div id="io-clock-error" role="alert"></div>
     </details>
     <div id="io-timing" hidden>
-      <span id="io-time-value"></span>
       <button id="io-sync" type="button" aria-pressed="false">速度を自動調整</button>
       <small id="io-actual"></small>
     </div>
-    <form id="io-reference" hidden>
-      <span id="io-cycle"></span>
-      <label><input id="io-rate" type="number" required step="any" min="0.001" max="1000000000">
-        <span id="io-rate-unit"></span>
-      </label>
-      <button>合わせる</button>
-    </form>
+    <details id="io-config" open>
+      <summary id="io-action">機器とピン設定</summary>
+      <form id="io-form">
+        <select id="io-kind" aria-label="接続する機器"></select>
+        <div id="io-fields"></div>
+        <p id="io-help"></p>
+        <p>U 上・R 右・D 下・L 左。ピン欄を選んで盤面の外周をクリック。</p>
+        <button id="io-apply">接続</button> <button type="button" id="io-off">切断</button>
+        <div id="io-error" role="alert"></div>
+      </form>
+    </details>
     <div id="io-monitor"></div>
   </section>
   <div id="decode-options" popover role="dialog" aria-labelledby="decode-title">
     <div class="history-heading"><strong id="decode-title">デコード</strong><button popovertarget="decode-options" popovertargetaction="hide">閉じる</button></div>
     <div id="decode-lines"></div>
-    <label id="decode-timebase">時間基準 <input type="number" id="decode-hz" min="0" step="any" placeholder="未指定"> tick/s</label>
+    <label id="decode-timebase">時間基準 <input type="number" id="decode-hz" min="0" step="any" placeholder="未指定"> tick/s <small id="decode-shared" hidden>I/O と共通</small></label>
     <label id="decode-bits">UART 8N1 <input type="number" id="decode-bit" min="1" max="51" placeholder="自動"> tick/bit</label>
     <div id="decode-spi">
       <label>モード <select id="decode-phase">

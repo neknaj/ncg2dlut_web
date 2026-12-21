@@ -1,10 +1,11 @@
 import type {Samples} from "./analyzer.ts";
 
 type Engine = typeof import("./decoder/pkg/decoder.js");
-type Line = {key:string; label:string; samples:Samples};
+type Line = {key:string; label:string; samples:Samples; decoded?:number};
+export type Ps2Pair = {clk:string; data:string};
 const roles = {
   auto: [], clock: ["信号"], uart: ["RX / TX"], i2c: ["SCL","SDA"],
-  spi: ["SCK","MOSI","MISO","CS"], off: [],
+  spi: ["SCK","MOSI","MISO","CS"], ps2: ["CLK","DATA"], off: [],
 };
 type Mode = keyof typeof roles;
 const hint = {
@@ -13,6 +14,7 @@ const hint = {
   uart: "アイドル HIGH、8N1、LSB first。ビット幅を省略すると最短のパルス幅から推定する。",
   i2c: "START から 7 bit アドレス、R/W、データと ACK を読む。",
   spi: "CS は LOW で選択。CS 省略時は記録の先頭から 8 bit ごとに区切る。片方向の観測には MOSI を使う。",
+  ps2: "CLK の立ち下がりで DATA を読む。先頭の 0、下位から 8 bit、奇数パリティ、末尾の 1 が 1 フレーム。",
   off: "",
 };
 const hex = (n:number) => "0x" + n.toString(16).toUpperCase().padStart(2,"0");
@@ -47,10 +49,14 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
   select.value = Object.hasOwn(roles,kind) ? kind : "auto";
   phase.value = /^[0-3]$/.test(mode) ? mode : "0";
   order.value = endian === "lsb" ? "lsb" : "msb";
+  hz.readOnly=false;
+  hz.title="";
+  get("shared").hidden=true;
   hz.value = +rate > 0 && Number.isFinite(+rate) ? rate : "";
   bit.value = /^([1-9]|[1-4]\d|5[01])$/.test(period) ? period : "";
   let lines:Line[] = [], inputs:HTMLSelectElement[] = [];
-  let api:Engine | undefined, disposed = false, last = -1, timer:number | undefined;
+  const ps2 = new Map<string,Ps2Pair>();
+  let api:Engine | undefined, disposed = false, timer:number | undefined;
   let next = 0;
   const current = () => select.value as Mode;
   const mapping = () => inputs.map(i=>i.value);
@@ -65,7 +71,7 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
     get("hint").textContent = hint[type];
     get("bits").hidden = type !== "uart";
     get("spi").hidden = type !== "spi";
-    get("timebase").hidden = type === "spi" || type === "i2c";
+    get("timebase").hidden = type === "spi" || type === "i2c" || type === "ps2";
     const form = get("lines");
     form.replaceChildren();
     inputs = roles[type].map((role,i) => {
@@ -88,11 +94,14 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
     const used = ids.filter(Boolean);
     if (new Set(used).size !== used.length) return "各端子に別の信号を選択";
     const channels = auto ? lines.slice(0,8) : used.map(id=>lines.find(line=>line.key===id)!);
-    const data = channels.map(({samples})=>Uint8Array.from({length:samples.length},(_,i)=>samples.at(i)!));
+    const data = channels.map(({samples})=>samples.snapshot());
     const common = Math.min(...data.map(s=>s.length));
     if (!data.length || common < 2) return "波形待ち";
     const aligned = data.map(s=>s.subarray(s.length-common));
     const names = channels.map(l=>l.label);
+    // Two independent senders can have bit-identical clock traces.
+    // For automatic detection, keep known CLK/DATA pairs together.
+    const wired = channels.map(l=>auto ? ps2.get(l.key) : undefined);
     const tickHz = hz.valueAsNumber;
     const frequency = (len:number) => tickHz > 0 ? number(tickHz/len)+" Hz" : number(1/len)+" 周期/tick";
     const results:string[] = [], serial = new Map<number,string>();
@@ -105,6 +114,7 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
           continue;
         }
       }
+      if (wired[i]) continue;
       if (auto || type==="uart") {
         const packet = engine.uart(s,auto ? 0 : bit.valueAsNumber || 0,auto);
         if (!packet.length) continue;
@@ -122,7 +132,7 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
     }
     if (auto || type==="i2c") {
       for (const [i,clk] of aligned.entries()) for (const [j,line] of aligned.entries()) {
-        if (i===j || (!auto && i!==0)) continue;
+        if (i===j || (!auto && i!==0) || wired[i] || wired[j]) continue;
         const msg = engine.i2c(clk,line,auto);
         if (msg.length) {
           serial.delete(i);
@@ -131,13 +141,26 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
         }
       }
     }
+    if (auto || type==="ps2") {
+      for (const [i,clk] of aligned.entries()) for (const [j,line] of aligned.entries()) {
+        if (i===j || (!auto && i!==0)) continue;
+        const known=wired[i] ?? wired[j];
+        if (known && (known.clk!==channels[i].key || known.data!==channels[j].key)) continue;
+        const frames=engine.ps2_frames(clk,line,auto);
+        if (!frames.length) continue;
+        serial.delete(i);
+        serial.delete(j);
+        const body=Array.from(frames,f=>hex(f&255)+(f&256?"(パリティエラー)":""));
+        results.unshift("PS/2 "+(auto ? "("+names[i]+" / "+names[j]+")  " : "")+body.join(" "));
+      }
+    }
     if (auto && aligned.length>=3) {
       // Auto SPI requires a complete active-low CS frame. Direction and
       // bit order require user knowledge, so show each data line separately.
       for (const [k,cs] of aligned.entries()) {
-        if (!engine.chip_select(cs)) continue;
+        if (wired[k] || !engine.chip_select(cs)) continue;
         for (const [i,clk] of aligned.entries()) for (const [j,line] of aligned.entries()) {
-          if (i===k || i===j || j===k || !line.includes(1) || !line.includes(0)) continue;
+          if (wired[i] || wired[j] || i===k || i===j || j===k || !line.includes(1) || !line.includes(0)) continue;
           for (let m=0;m<4;m++) {
             const packet = engine.spi(clk,line,cs,m,false,true);
             if (packet.length) {
@@ -162,6 +185,7 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
     next = performance.now()+150;
     if (current()==="off") return show("");
     if (!api) return show("読込中");
+    for (const line of lines) line.decoded = line.samples.revision;
     show(analyze(api));
   }
   select.onchange = () => {
@@ -171,7 +195,7 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
     changed();
   };
   panel.onchange = () => {
-    if (!hz.validity.valid) hz.value = "";
+    if (!hz.readOnly && !hz.validity.valid) hz.value = "";
     if (!bit.validity.valid) bit.value = "";
     refresh();
     changed();
@@ -181,6 +205,23 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
   });
 
   return {
+    setPs2(pairs:Ps2Pair[]) {
+      if (!ps2.size && !pairs.length) return;
+      ps2.clear();
+      for (const pair of pairs) {
+        ps2.set(pair.clk,pair);
+        ps2.set(pair.data,pair);
+      }
+      refresh();
+    },
+    sharedClock(value:number|undefined) {
+      if (value===undefined && !hz.readOnly) return;
+      hz.readOnly=value!==undefined;
+      hz.value=String(value??"");
+      hz.title=hz.readOnly ? "I/O の回路共通の時間基準を使用中" : "";
+      get("shared").hidden=!hz.readOnly;
+      refresh();
+    },
     setLines(values:Line[]) {
       const selected = lines.length ? mapping() : keys;
       lines = values;
@@ -188,15 +229,15 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
       refresh();
     },
     update(tick:number, frozen:boolean) {
-      if (last === tick || current()==="off") return;
-      last = tick;
+      if (current()==="off" || lines.every(line=>line.decoded === line.samples.revision)) return;
       const wait = next-performance.now();
       if (frozen || tick<=1 || wait<=0) refresh();
       else if (timer===undefined) timer = window.setTimeout(refresh,wait);
     },
     settings() {
-      if (current()==="auto" && !hz.value) return "";
-      return "~"+[current(),hz.value,bit.value,phase.value,order.value,...mapping()].join(",");
+      const independent=hz.readOnly ? "" : hz.value;
+      if (current()==="auto" && !independent) return "";
+      return "~"+[current(),independent,bit.value,phase.value,order.value,...mapping()].join(",");
     },
     dispose() {
       disposed = true;

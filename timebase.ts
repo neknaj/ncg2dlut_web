@@ -83,22 +83,22 @@ export function setupTiming(changed:()=>void, reschedule:()=>void) {
   const manual = document.querySelector<HTMLElement>(".delay-control")!;
   const mark = document.querySelector<HTMLElement>("#synced-speed")!;
   let clock:Timebase|undefined, pacer:TickPacer|undefined;
-  let automatic=false, speaker=false, playing=false;
+  let automatic=false, audioOnly=false, playing=false;
   let multiplier=1;
   let since=0, steps=0;
-  const target = () => clock && automatic && (!speaker || playing) ? clock.hz * multiplier : 0;
+  const target = () => clock && automatic && (!audioOnly || playing) ? clock.hz * multiplier : 0;
   function update() {
     group.hidden = !clock;
     sync.setAttribute("aria-pressed",String(automatic));
-    sync.title = speaker ? "再生中は音声時計に合わせる。消音で元の設定に戻る。" : "指定された時間基準に合わせる";
+    sync.title = audioOnly ? "再生中は音声時計に合わせる。消音で元の設定に戻る。" : "回路全体を指定された時間基準に合わせる";
     const hz=target();
     manual.hidden=!!hz;
     mark.hidden=!hz;
     mark.querySelector("span")!.textContent=hz ? "I/O　"+hz.toLocaleString("ja-JP")+" tick/s" : "";
-    actual.textContent = speaker && !playing ? "再生時に適用" : "";
+    actual.textContent = audioOnly && !playing ? "再生時に適用" : "";
     since=performance.now();
     steps=0;
-    pacer = hz && !speaker ? new TickPacer(hz) : undefined;
+    pacer = hz && !playing ? new TickPacer(hz) : undefined;
     reschedule();
   }
   sync.onclick=()=>{
@@ -111,33 +111,26 @@ export function setupTiming(changed:()=>void, reschedule:()=>void) {
   const inputLabel=document.querySelector<HTMLLabelElement>("#io-time label")!;
   const showUnit=()=>{
     inputLabel.textContent=unit.value==="hz" ? "周波数" : "1 tick";
-    field.placeholder=field.required ? "必須" : "任意";
   };
   unit.onchange=showUnit;
   return {
-    edit(kind:string, parts:Record<string,string>) {
-      const required=kind==="spk" || kind==="clock";
-      const key=["hz","ns","us","ms"].find(k=>Object.hasOwn(parts,k));
-      field.required=required;
-      unit.value=key??(kind==="spk" ? "hz" : "ns");
-      field.value=key ? parts[key].replace("_",".") : kind==="spk" ? "8000" : "";
-      showUnit();
+    get clock() { return clock; },
+    get automatic() { return automatic; },
+    read:()=>timebase(field.valueAsNumber,unit.value),
+    setAudioOnly(value:boolean) {
+      if (audioOnly!==value) {audioOnly=value; update();}
     },
-    read() {
-      if (!field.value && !field.required) return;
-      return timebase(field.valueAsNumber,unit.value);
-    },
-    apply(base?:Timebase, kind="", enabled=true) {
+    apply(base?:Timebase, enabled=true) {
       clock=base;
       automatic=!!base && enabled;
-      speaker=kind==="spk";
-      playing=false;
-      multiplier=1;
+      const [key,value]=base?.key.split("-")??["hz",""];
+      unit.value=key;
+      field.value=value.replace("_",".");
+      showUnit();
       caption.textContent=base?timeLabel(base):"";
       update();
     },
     playback(on:boolean, speed=1) { playing=on; multiplier=speed; update(); },
-    suffix:()=>clock ? "."+clock.key+(automatic ? "" : ".sync-0") : "",
     target,
     limit:()=>pacer?.limit(performance.now()),
     consume(n:number) {

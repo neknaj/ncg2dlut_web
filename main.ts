@@ -27,6 +27,8 @@ document.querySelector<HTMLButtonElement>("#new-tab")!.onclick = () => {
   window.open(location.pathname, "_blank", "noopener");
 };
 const examplesRequested = () => location.hash === "#example" || location.hash === "#examples";
+const guide=document.querySelector<HTMLButtonElement>("#tutorial-open")!;
+guide.onclick=()=>void import("./tutorial/index.ts").then(m=>m.contents()).catch(fail);
 const narrow = window.matchMedia("(max-width: 900px)");
 function placeExamples() {
   // On small screens the editor sidebar appears below the entire board.
@@ -84,6 +86,7 @@ let dispose: (() => void) | undefined;
 let refreshLink: (() => void) | undefined;
 let persist = workspace(null, report);
 const params = () => new URLSearchParams(location.hash.slice(1));
+const ioParams = (query:URLSearchParams) => query.getAll("io").join("~") || null;
 function hasProject(query: URLSearchParams) {
   return query.has("c") || query.has("l") || !!query.get("example");
 }
@@ -135,7 +138,7 @@ function fail(error: unknown) {
 }
 
 async function start(width: number, height: number,
-    previous?: Circuit, restored?: Design | File | null, analyzer?: string | null, ioSettings = params().get("io")) {
+    previous?: Circuit, restored?: Design | File | null, analyzer?: string | null, ioSettings = ioParams(params()), demoHigh=false) {
   const token = ++revision;
   const frontier = width * height > 65536;
   let preferRust = new URLSearchParams(location.search).get("runtime") !== "wat";
@@ -197,6 +200,10 @@ async function start(width: number, height: number,
       const side: Side = x === 0 ? "left" : x > width ? "right" : y === 0 ? "up" : "down";
       const index = edgeX ? y : x;
       const entry: Port = { button, side, index, high: false };
+      if (demoHigh && side==="left" && index===3) {
+        entry.high=true;
+        circuit.setInput(side,index,true);
+      }
       ports.push(entry);
       button.className = "port";
       button.dataset.pin = side[0].toUpperCase()+index;
@@ -205,7 +212,7 @@ async function start(width: number, height: number,
       button.onclick = () => {
         if (io.intercept(button)) return;
         if (entry.driven) {
-          warnPort(button, entry.driven, io.showSettings);
+          warnPort(button, entry.driven, ()=>io.showSettings(entry));
           return;
         }
         hideWarning();
@@ -264,7 +271,7 @@ async function start(width: number, height: number,
     history.replaceState(null, "", location.pathname+location.search+(hash ? "#"+hash : ""));
   }
   const waves = setupWaves(ports, cells, circuit, analyzer, updateAddress, ()=>render(false));
-  const io = setupIO(circuit,ports,ioSettings,updateAddress,()=>render(),waves.labels,()=>{
+  const io = setupIO(circuit,ports,ioSettings,updateAddress,()=>render(),waves,()=>{
     if (running && (frame!==undefined || timer!==undefined)) run();
   });
   if (ioSettings) await io.restore();
@@ -479,7 +486,9 @@ async function start(width: number, height: number,
     } catch (error) { fail(error); }
   };
   share.onclick = async () => {
-    const url = location.href;
+    const link=new URL(location.href);
+    link.searchParams.delete("tutorial");
+    const url=link.href;
     try {
       await navigator.clipboard.writeText(url);
       report("URLをコピー（" + url.length + "文字）");
@@ -553,7 +562,12 @@ async function start(width: number, height: number,
     if (width === newWidth && height === newHeight) return;
     const lost = (newWidth < width || newHeight < height) && circuit.occupied.some((used, i) =>
       !!used && (i % width >= newWidth || Math.floor(i / width) >= newHeight));
-    if (lost && !confirm("範囲外のセルが消えます。サイズを変更しますか？")) {
+    const connections=io.resize(newWidth,newHeight);
+    const changes=[
+      lost?"範囲外のセルが消えます。":"",
+      connections.dropped.length?"ピンが範囲外になる機器を切断します。\n"+connections.dropped.join("\n"):"",
+    ].filter(Boolean);
+    if (changes.length && !confirm(changes.join("\n")+"\nサイズを変更しますか？")) {
       w.valueAsNumber = width;
       h.valueAsNumber = height;
       return;
@@ -561,7 +575,7 @@ async function start(width: number, height: number,
     const button = form.querySelector("button")!;
     button.disabled = true;
     try {
-      await start(newWidth, newHeight, circuit, undefined, waves.settings());
+      await start(newWidth, newHeight, circuit, undefined, waves.settings(),connections.settings);
     } catch (error) {
       message.textContent = String(error);
     } finally {
@@ -613,7 +627,7 @@ async function open(source?: File) {
     }
     if (!large) persist = workspace(source ? null : query.get("l"), report, sample?.name);
     await start(design.width, design.height, undefined, small ?? source,
-      source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? query.get("io"));
+      source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? ioParams(query));
     if (welcome.open) welcome.close("open");
   } catch (error) {
     if (id !== revision) return;
@@ -631,6 +645,11 @@ file.onchange = () => {
   else if (source) void open(source);
 };
 window.addEventListener("hashchange", event => {
+  if (location.hash==="#tutorial") {
+    history.replaceState(null, "", event.oldURL);
+    guide.click();
+    return;
+  }
   if (examplesRequested()) {
     // Opening the gallery in a running editor must preserve its share URL.
     history.replaceState(null, "", event.oldURL);
@@ -668,25 +687,45 @@ async function browse(bundle?: File) {
   } catch (error) { fail(error); }
 }
 versions.onclick = () => void browse();
+const lesson=new URLSearchParams(location.search).get("tutorial");
 if (!location.search && !location.hash) {
   // Browsing the catalog should not create an empty revision.
   document.querySelector<HTMLButtonElement>("#welcome-examples")!.onclick = () => exampleButton.click();
   document.querySelector<HTMLButtonElement>("#welcome-history")!.onclick = () => versions.click();
+  document.querySelector<HTMLButtonElement>("#welcome-tutorial")!.onclick = () => guide.click();
   document.querySelector<HTMLButtonElement>("#welcome-file")!.onclick = () => file.click();
   welcome.onclose = () => {
     if (welcome.returnValue === "open") return;
     const size = new FormData(document.querySelector<HTMLFormElement>("#welcome-size")!);
     const task = welcome.returnValue === "blank"
       ? start(Number(size.get("width")), Number(size.get("height")), undefined, null)
-      : start(8, 5);
+      : start(8, 5, undefined, undefined, null, null,
+          document.querySelector("#wire-demo button")!.getAttribute("aria-pressed")==="true");
     task.catch(fail);
   };
   welcomeScreen(welcome);
+} else if (location.hash==="#tutorial") {
+  document.querySelector("#tutorial")!.addEventListener("close",()=>{
+    if (!refreshLink && location.hash==="#tutorial") start(8,5).catch(fail);
+  },{once:true});
+  guide.click();
 } else if (examplesRequested()) {
   document.querySelector("#examples")!.addEventListener("close", () => {
     if (!refreshLink && examplesRequested()) start(8, 5).catch(fail);
   }, {once:true});
   exampleButton.click();
+} else if (lesson) {
+  void import("./tutorial/index.ts").then(async m=>{
+    const name=m.practice(lesson);
+    if (hasProject(params())) await open();
+    else {
+      persist=workspace(null,report,name);
+      await start(8,5);
+    }
+  }).catch(e=>{
+    fail(e);
+    if (!refreshLink) void (hasProject(params())?open():start(8,5)).catch(fail);
+  });
 } else {
   (hasProject(params()) ? open() : start(8, 5, undefined, undefined, params().get("a"))).catch(fail);
 }

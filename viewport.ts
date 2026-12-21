@@ -198,7 +198,7 @@ export class Cells extends Map<number, HTMLButtonElement> {
       view.removeEventListener("wheel", wheel);
       overview.dispose();
     };
-    fitting = width * height > 4096 || fitSize() >= detail;
+    fitting = width * height > 4096 || fitSize() >= detail || document.body.classList.contains("learning");
     if (!fitting) {
       view.scrollTo(0, 0);
       adjust(normal);

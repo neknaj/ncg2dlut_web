@@ -23,8 +23,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   const trigger = document.querySelector<HTMLSelectElement>("#trigger-source")!;
   const edge = document.querySelector<HTMLSelectElement>("#trigger-edge")!;
   const rearm = document.querySelector<HTMLButtonElement>("#rearm")!;
-  let source = config.source, triggerLabel = "", frozen = false;
-  let previousTrigger: number | undefined;
+  const tail = document.querySelector<HTMLInputElement>("#trigger-after")!;
+  let after = config.after, captured: number | undefined;
+  tail.valueAsNumber = after;
+  let source = config.source, detection = config.edge, frozen = false;
   edge.value = config.edge;
   rearm.hidden = true;
   countInput.valueAsNumber = countSlider.valueAsNumber = count;
@@ -42,7 +44,8 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   let shownIO: Signal[] = [];
   let ioRevision = -1;
   follow.checked = config.follow;
-  type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void };
+  type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void;
+    drawn?: number; gridKey?: string; previous?: number };
   const active = new Map<string, Trace>();
   const decoder = setupDecoder(decoding, changed);
   const pinned = new Set<string>();
@@ -129,6 +132,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       ctx.fillStyle = major ? "#444" : "#1b1b1b";
       ctx.fillRect(x, isAxis ? h - 4 : 0, 1, h);
     }
+    if (captured!==undefined && lastTick-captured<count) {
+      ctx.fillStyle="#84ec8c";
+      ctx.fillRect(width-(lastTick-captured+1)*pitch,0,1,h);
+    }
     if (cursor !== undefined) {
       const x = width - (cursor + 1) * pitch;
       ctx.fillStyle = "#ffffff25";
@@ -138,9 +145,14 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     }
   }
 
-  function draw({signal, samples: history, canvas, show}: Trace) {
+  function draw(trace: Trace, scaleKey: string) {
+    const {signal, samples: history, canvas, show} = trace;
     const width = widths.get(canvas);
     if (!width) return;
+    const key = width + scaleKey;
+    if (trace.drawn === history.revision && trace.gridKey === key) return;
+    trace.drawn = history.revision;
+    trace.gridKey = key;
     const color = signal.input ? inputColor : outputColor;
     show(String(history.at(-1 - (cursor ?? 0)) ?? "–"));
     const ctx = prepare(canvas, width, height);
@@ -165,19 +177,21 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
 
 
   function redraw() {
+    const scaleKey = "/" + window.devicePixelRatio + "/" + count + "/" + cursor +
+      (captured === undefined ? "" : "/" + (lastTick - captured));
     for (const axis of axes) {
       const width = widths.get(axis.canvas);
       if (!width) continue;
-      const label = cursor === undefined ? (frozen ? "捕捉 tick " + lastTick : "相対 tick") :
+      const label = cursor === undefined ? (captured!==undefined ? "捕捉 tick " + captured : "相対 tick") :
         lastTick >= cursor ? "tick " + (lastTick - cursor) : "–";
       if (axis.time.textContent !== label) axis.time.textContent = label;
-      const key = width + "/" + window.devicePixelRatio + "/" + count + "/" + cursor;
+      const key = width + scaleKey;
       if (key !== axis.key) {
         grid(prepare(axis.canvas, width, axisHeight), width, axisHeight);
         axis.key = key;
       }
     }
-    for (const trace of active.values()) draw(trace);
+    for (const trace of active.values()) draw(trace, scaleKey);
     if (!workspace.classList.contains("collapsed")) decoder.update(lastTick, frozen);
   }
 
@@ -354,11 +368,13 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       if (row) traces.append(row);
     }
     trigger.replaceChildren(new Option("トリガーなし", ""));
+    const inputs=keys.some(key=>rows.has(key) && externalInput(key));
+    if (inputs) trigger.add(new Option("外周入力のいずれか","ext"));
     for (const key of keys) {
       const row = rows.get(key);
       if (row) trigger.add(new Option(row.querySelector("span")!.textContent!, key));
     }
-    if (!rows.has(source)) source = "";
+    if (!rows.has(source) && !(inputs && source==="ext")) source = "";
     trigger.value = source;
     decoder.setLines(keys.flatMap(key => {
       const row = rows.get(key);
@@ -471,7 +487,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     return true;
   }
   function refreshSelection() {
-    if (frozen) clear();
+    if (captured!==undefined) clear();
     const outputs = follow.checked ? cellSignals(selected).filter(s => !s.input) : [];
     followed = new Set(outputs.map(s => s.label));
     const io = new Set(shownIO.map(s=>s.label));
@@ -509,18 +525,33 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     refreshSelection();
     changed();
   };
+  function externalInput(id:string) {
+    return id.startsWith("i") && portsById.has(id);
+  }
   function arm() {
     source = trigger.value;
-    triggerLabel = source ? [...active.values()].find(t=>t.row.dataset.key===source)?.signal.label ?? "" : "";
-    previousTrigger = active.get(triggerLabel)?.signal.read();
+    detection = edge.value;
+    for (const trace of active.values()) {
+      const watch = source==="ext" ? externalInput(trace.signal.id) : source===trace.row.dataset.key;
+      trace.previous = watch ? trace.signal.read() : undefined;
+    }
     edge.hidden = !source;
+    tail.parentElement!.hidden = !source;
   }
   trigger.onchange = () => {
     arm();
-    if (frozen) clear();
+    if (captured!==undefined) clear();
     changed();
   };
-  edge.onchange = () => { if (frozen) clear(); changed(); };
+  edge.onchange = () => { arm(); if (captured!==undefined) clear(); changed(); };
+  tail.onchange = () => {
+    if (tail.validity.valid && tail.value) after=tail.valueAsNumber;
+    tail.valueAsNumber=after;
+    if (captured!==undefined) clear();
+    if (count<=after) setCount(after+1);
+    else changed();
+  };
+  tail.onkeydown = e=>{if (e.key==="Enter") tail.blur();};
   rearm.onclick = clear;
   function setCount(value: number) {
     count = Number.isFinite(value) ? Math.max(4, Math.min(sampleLimit, Math.round(value))) : count;
@@ -624,9 +655,13 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   };
 
   function clear() {
-    for (const { samples } of active.values()) samples.clear();
+    for (const { samples, row } of active.values()) {
+      samples.clear();
+      row.classList.remove("trigger-hit");
+    }
     frozen = false;
-    previousTrigger = active.get(triggerLabel)?.signal.read();
+    captured = undefined;
+    arm();
     rearm.hidden = true;
     lastTick = -1;
     cursor = undefined;
@@ -635,7 +670,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   document.querySelector<HTMLButtonElement>("#clear-wave")!.onclick = clear;
   return {
     clear, redraw,
-    labels,
+    labels, sharedClock:decoder.sharedClock, setPs2:decoder.setPs2,
     watchedInput(pin: string) {
       const signal = portsById.get("i"+pin);
       return !!signal && pinned.has(signal.label);
@@ -660,6 +695,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
         return signal && !pinned.has(signal.label) ? "a"+id : id;
       });
       if (page) saved.push("p"+page);
+      if (source && after) saved.push("t"+after);
       return ["1",count,x + "-" + y,flags,edge.value + source,...saved].join(".") + extra;
     },
     select(index: number) {
@@ -684,18 +720,23 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
         if (paint) redraw();
         return;
       }
-      for (const { signal, samples } of active.values()) {
-        const next = signal.read();
-        if (signal.label === triggerLabel) {
-          if (triggered(edge.value, previousTrigger, next)) {
-            frozen = true;
+      const waiting = captured===undefined;
+      for (const trace of active.values()) {
+        const next = trace.signal.read();
+        if (waiting && trace.previous!==undefined) {
+          if (triggered(detection, trace.previous, next)) {
+            captured = tick;
             rearm.hidden = false;
+            trace.row.classList.add("trigger-hit");
           }
-          previousTrigger = next;
+          trace.previous = next;
         }
-        samples.record(next, tick === lastTick);
+        trace.samples.record(next, tick === lastTick);
       }
       lastTick = tick;
+      // Count actual ticks, including batched updates. Same-tick edits
+      // replace the last sample without consuming the post-trigger window.
+      if (captured!==undefined && tick-captured>=after) frozen=true;
       if (paint) redraw();
     },
   };
