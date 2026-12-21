@@ -78,12 +78,14 @@
     <div class="workspace">
       <header>
       <div class="bar"><form id="size">
-          <label>幅 <input id="width" type="number" min="1" max="4096" required value="8"></label>
-          <label>高さ <input id="height" type="number" min="1" max="4096" required value="5"></label>
+          <label>幅 <input id="width" type="number" min="1" max="8192" required value="8"></label>
+          <label>高さ <input id="height" type="number" min="1" max="8192" required value="5"></label>
           <button>適用</button>
         </form><span class="normal-hint">右クリックで波形を選択</span><span class="zoom-hint">クリックで編集　Ctrl＋ホイールで拡大縮小</span><span class="pick-hint">外枠が入力・内側が出力</span>
         <div class="files">
-          <button id="versions">履歴</button><button id="checkpoint">区切り</button>
+          <span id="file-mode" hidden>大規模回路・手動保存</span>
+          <label>回路名 <input id="project-name" maxlength="80" placeholder="無題の回路" disabled></label>
+          <button id="versions">履歴・分岐</button><button id="checkpoint">メモを残す</button>
           <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bin,application/octet-stream">
           <button id="save">保存</button><button id="share">URLをコピー</button>
           <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
@@ -136,10 +138,44 @@
       </div>
     </div>
   </main>
-  <dialog id="history">
-    <form method="dialog"><button>閉じる</button> ローカル履歴（最新100件）
-      <button type="button" id="bundle">このプロジェクトの全履歴を保存 (.bundle)</button>
+  <dialog id="history" aria-labelledby="history-title">
+    <form method="dialog" class="history-heading">
+      <h2 id="history-title">このブラウザーの回路と履歴</h2><button>閉じる</button>
     </form>
+    <div class="history-body">
+      <section>
+        <h3>プロジェクト</h3>
+        <input id="project-search" type="search" placeholder="回路名で検索" aria-label="回路名で検索">
+        <div id="projects"></div>
+      </section>
+      <section>
+        <div class="history-heading"><h3 id="history-name">履歴</h3><span id="revision-count"></span></div>
+        <div id="entries" aria-busy="true"></div>
+        <div class="history-heading">
+          <button id="newer">新しい版へ</button><span id="history-page"></span><button id="older">古い版へ</button>
+        </div>
+      </section>
+      <section>
+        <h3 id="selected-version">選択した版</h3>
+        <canvas id="version-map" width="480" height="260" aria-label="保存した回路の配置"></canvas>
+        <div id="version-caption"></div>
+        <a id="open-version" target="_blank" rel="noopener">この版を別タブで開く ↗</a>
+        <div class="history-actions">
+          <button id="branch-version">この版から分岐</button>
+          <button id="orphan-version">履歴を引き継がず新規作成</button>
+        </div>
+        <form id="derive" hidden>
+          <p id="derive-note"></p>
+          <label><span id="derive-label"></span> <input id="derive-name" maxlength="80" required></label>
+          <button id="create-version"></button>
+          <button type="button" id="cancel-version">戻る</button>
+        </form>
+      </section>
+    </div>
+    <div id="history-status" role="status"></div>
+    <details>
+    <summary>Git Bundle で履歴を保存・取り込み</summary>
+    <button type="button" id="bundle">編集中のプロジェクトの全履歴を保存 (.bundle)</button>
     <fieldset id="receive">
       <legend>Git Bundle を取り込む</legend>
       <input type="file" id="incoming" accept=".bundle">
@@ -153,8 +189,7 @@
       <button id="apply-bundle" disabled>取り込む</button>
       <div id="preview" role="status"></div>
     </fieldset>
-    <p>選択した版を別タブで開く。過去の版を編集すると自動分岐する。</p>
-    <div id="entries"></div>
+    </details>
   </dialog>
   <div id="paused-warning" role="status" hidden>シミュレーション停止中<br>入力は step または run で伝搬します</div>
   <div popover id="signal-menu"></div>

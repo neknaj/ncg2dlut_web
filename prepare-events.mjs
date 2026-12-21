@@ -1,12 +1,18 @@
 import { copyFileSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 // Keep the browser adapter and its Wasm together, outside the default WAT bundle.
-const dist = process.argv.includes("--local")
-  ? new URL("../ncg2dlut_rs/dist/", import.meta.url)
-  : new URL(".", import.meta.resolve("@neknaj/ncg2dlut-rs"));
-const target = new URL("./public/rs/", import.meta.url);
-mkdirSync(target, { recursive: true });
-for (const file of ["events.js", "events_bg.wasm", "LICENSE", "THIRD_PARTY_NOTICES.txt"]) {
-  const source = file.startsWith("events") ? file : "../" + file;
-  copyFileSync(new URL(source, dist), new URL(file, target));
+function prepare(dist, dir) {
+  const target = new URL("./public/" + dir + "/", import.meta.url);
+  mkdirSync(target, { recursive: true });
+  for (const file of ["events.js", "events_bg.wasm", "LICENSE", "THIRD_PARTY_NOTICES.txt"]) {
+    const source = file.startsWith("events") ? file : "../" + file;
+    copyFileSync(new URL(source, dist), new URL(file, target));
+  }
 }
+// The 0.1.0 npm engine has no large-board scheduler yet.
+const local = new URL("../ncg2dlut_rs/", import.meta.url);
+execFileSync(process.execPath, ["build.mjs"], {cwd:local, stdio:"inherit"});
+const dev = new URL("dist/", local);
+prepare(dev, "rs-large");
+prepare(process.argv.includes("--local") ? dev : new URL(".", import.meta.resolve("@neknaj/ncg2dlut-rs")), "rs");

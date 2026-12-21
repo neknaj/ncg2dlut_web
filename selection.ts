@@ -1,5 +1,5 @@
 import { loadEdit, Transform } from "@neknaj/ncg2dlut-wat";
-import { maxCells, type Design } from "./binary.ts";
+import { historyLimit as maxCells, type Design } from "./binary.ts";
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Operation = "copy" | "cut" | "paste" | "clear" | "fill" | "rotate90" | "rotate270" | "flipX" | "flipY";
@@ -40,7 +40,7 @@ export async function createTools() {
     }
     return { result, luts: Array.from(words.subarray(0, luts.length)) };
   }
-  return { perform };
+  return { perform, clipboard: () => ({ w: cw, h: ch }) };
 }
 
 export function selectRange(cells: import("./viewport.ts").Cells, width: number, initial: number,

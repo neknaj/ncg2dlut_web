@@ -1,12 +1,12 @@
 import { Cells } from "./viewport.ts";
-import { workspace, localBytes, versions, key, exportProject } from "./history.ts";
-import { createCircuit, loadEvents, type Side } from "./circuit.ts";
+import { workspace, localBytes, exportProject, projectName, renameProject } from "./history.ts";
+import { createCircuit, loadEvents, type Circuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
 import { speedControl } from "./speed.ts";
 import { readout } from "./readout.ts";
-import { setupEditor, layout, fromLut, type Rule } from "./editor.ts";
-import { createBinary, fragment, address, fileLimit, maxCells, unpack, type Design } from "./binary.ts";
-import { createTools, selectRange } from "./selection.ts";
+import { setupEditor, layout } from "./editor.ts";
+import { createBinary, fragment, address, fileDimensions, historyLimit, historyBytes, unpack, type Design } from "./binary.ts";
+import { createTools, selectRange, type Rect } from "./selection.ts";
 import { loadLut } from "@neknaj/ncg2dlut-wat";
 
 const form = document.querySelector<HTMLFormElement>("#size")!;
@@ -17,6 +17,10 @@ const file = document.querySelector<HTMLInputElement>("#file")!;
 const undo = document.querySelector<HTMLButtonElement>("#undo")!;
 const api = Promise.all([loadLut(), createBinary(), createTools()]);
 let synced = false;
+let unsavedFile = false;
+window.addEventListener("beforeunload", e => {
+  if (unsavedFile) { e.preventDefault(); e.returnValue = true; }
+});
 let revision = 0;
 let running = true;
 let interval = 0;
@@ -47,6 +51,37 @@ let dispose: (() => void) | undefined;
 let refreshLink: (() => void) | undefined;
 let persist = workspace(null, report);
 const params = () => new URLSearchParams(location.hash.slice(1));
+const nameField = document.querySelector<HTMLInputElement>("#project-name")!;
+const pageTitle = document.title;
+function showName(name: string) {
+  nameField.value = name;
+  document.title = name ? name + " – " + pageTitle : pageTitle;
+}
+async function identify(local: string | null) {
+  const repo = local?.split(".")[0] ?? "";
+  if (nameField.dataset.repo === repo) return;
+  nameField.dataset.repo = repo;
+  nameField.disabled = true;
+  showName("");
+  if (!repo) return;
+  const name = await projectName(repo);
+  if (nameField.dataset.repo !== repo) return;
+  showName(name ?? "");
+  nameField.disabled = false;
+}
+nameField.onkeydown = e => { if (e.key === "Enter") nameField.blur(); };
+nameField.onchange = async () => {
+  const repo = nameField.dataset.repo;
+  if (!repo) return;
+  const name = nameField.value.trim();
+  try {
+    await renameProject(repo, name);
+    if (nameField.dataset.repo === repo) showName(name);
+  } catch (error) { fail(error); }
+};
+function fileName(fallback: string) {
+  return nameField.value.trim().replace(/[\\/:*?"<>|]/g, "_") || fallback;
+}
 const checkpoint = document.querySelector<HTMLButtonElement>("#checkpoint")!;
 checkpoint.disabled = true;
 let noticeTimer: number;
@@ -62,27 +97,38 @@ function fail(error: unknown) {
 }
 
 async function start(width: number, height: number,
-    previous?: { width: number; configs: Rule[][] }, restored?: Design, analyzer?: string | null) {
+    previous?: Circuit, restored?: Design | File, analyzer?: string | null) {
   const token = ++revision;
-  const supported = width * height <= 65536;
-  let preferRust = supported && new URLSearchParams(location.search).get("runtime") !== "wat";
-  const preload = preferRust ? loadEvents().catch(() => undefined) : undefined;
+  const frontier = width * height > 65536;
+  let preferRust = new URLSearchParams(location.search).get("runtime") !== "wat";
+  const preload = preferRust ? loadEvents(frontier).catch(() => undefined) : undefined;
   const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height, undefined, error => {
     preferRust = false;
     console.warn(error);
     report("Rust 版の初期化に失敗したため WAT で実行");
   }), api]);
   if (token !== revision) return;
-  const cache = new Map<bigint, Rule[]>();
-  const configs = restored ? restored.luts.map(lut => {
-    if (!cache.has(lut)) cache.set(lut, fromLut(lut, lutApi));
-    return cache.get(lut)!;
-  }) : layout(width, height, previous);
+  const large = width * height > historyLimit;
+  if (restored instanceof File) await circuit.loadFile(restored);
+  else if (restored) restored.luts.forEach((value,i) =>
+    circuit.setLut(i % width + 1, Math.floor(i / width) + 1, value));
+  else if (previous) circuit.loadFrom(previous);
+  else layout(circuit, lutApi);
+  if (token !== revision) return;
   dispose?.();
+  unsavedFile = large && !!previous;
+  document.querySelector<HTMLElement>("#file-mode")!.hidden = !large;
+  if (large) {
+    nameField.dataset.repo = "";
+    nameField.disabled = false;
+    showName(restored instanceof File ? restored.name.replace(/\.[^.]*$/, "") : nameField.value);
+    persist = workspace(null, report);
+  }
+  previous = undefined;
+  restored = undefined;
   const runtime = document.querySelector<HTMLSelectElement>("#runtime")!;
   const fast = document.querySelector<HTMLButtonElement>("#restart-fast")!;
-  runtime.options[0].disabled = !supported;
-  runtime.title = supported ? "実行方式を選択" : "65,536セルを超える回路は WAT で実行";
+  runtime.title = frontier ? "Rust は出力変化のある辺から隣接セルを更新" : "実行方式を選択";
   let loading = !!preload, request = 0;
   let currentMode = "";
   form.querySelector<HTMLInputElement>("#width")!.valueAsNumber = width;
@@ -230,15 +276,21 @@ async function start(width: number, height: number,
   }
 
   dispose = () => { request++; hideWarning(); stop(); cells.dispose(); waves.dispose(); circuit.dispose(); };
-  function snapshot(): Design {
-    const luts = configs.map((_, i) => circuit.getLut(i % width + 1, Math.floor(i / width) + 1));
-    return { width, height, luts };
+  const whole = {x:0, y:0, w:width, h:height};
+  function snapshot(area = whole): Design {
+    const {x, y, w, h} = area;
+    if (w * h > historyLimit) throw new Error("一度に編集できる範囲は1,048,576セルまで");
+    const luts = Array.from({length:w*h}, (_, i) =>
+      circuit.getLut(x + i % w + 1, y + Math.floor(i / w) + 1));
+    return {width:w, height:h, luts};
   }
-  const historyStack: bigint[][] = [];
+  const historyStack: {area: Rect; luts: bigint[]}[] = [];
+  let undoCells = 0;
   undo.disabled = true;
-  function remember() {
-    historyStack.push(snapshot().luts);
-    if (historyStack.length > Math.min(32, Math.ceil(4194304 / configs.length))) historyStack.shift();
+  function remember(area: Rect, luts = snapshot(area).luts) {
+    historyStack.push({area, luts});
+    undoCells += luts.length;
+    while (historyStack.length > 32 || undoCells > 4194304) undoCells -= historyStack.shift()!.luts.length;
     undo.disabled = false;
   }
   function syncLink(label = "") {
@@ -247,6 +299,12 @@ async function start(width: number, height: number,
     circuitAddress = "";
     synced = false;
     share.disabled = true;
+    if (large) {
+      checkpoint.disabled = true;
+      share.title = "大規模回路は .ncg2dlut で共有";
+      history.replaceState(null, "", location.pathname + location.search);
+      return;
+    }
     const bytes = binary.encode(snapshot());
     const saved = persist(bytes, label).catch(() => {
       report("履歴を保存できません。ファイルで保存してください");
@@ -255,6 +313,7 @@ async function start(width: number, height: number,
     Promise.all([fragment(bytes), saved]).then(([hash, local]) => {
       if (id !== revision || oldHash !== location.hash) return;
       circuitAddress = address(local, hash);
+      void identify(local).catch(fail);
       if (circuitAddress) updateAddress();
       else history.replaceState(null, "", location.pathname + location.search);
       synced = true;
@@ -269,20 +328,20 @@ async function start(width: number, height: number,
     const label = prompt("この版のメモ")?.trim();
     if (label) syncLink(label);
   };
-  const editor = setupEditor(cells, circuit, lutApi, configs, (index, lut) => {
-    remember();
+  const editor = setupEditor(cells, circuit, lutApi, (index, lut) => {
+    remember({x:index % width, y:Math.floor(index / width), w:1, h:1});
+    unsavedFile = large;
     circuit.setLut(index % width + 1, Math.floor(index / width) + 1, lut);
     render();
     syncLink();
   });
-  const lutAt = editor.currentLut;
-  configs.forEach((_, i) => circuit.setLut(i % width + 1, Math.floor(i / width) + 1, restored?.luts[i] ?? lutAt(i)));
-  function replace(luts: bigint[]) {
+  function replace(area: Rect, luts: bigint[]) {
+    unsavedFile = large;
     luts.forEach((value, i) => {
-      const x = i % width + 1, y = Math.floor(i / width) + 1;
+      const x = area.x + i % area.w + 1, y = area.y + Math.floor(i / area.w) + 1;
       if (value === circuit.getLut(x, y)) return;
-      editor.replace(i, value);
       circuit.setLut(x, y, value);
+      editor.replace((y - 1) * width + x - 1);
     });
     render();
     syncLink();
@@ -296,13 +355,18 @@ async function start(width: number, height: number,
     waves.select(i);
   }, (rect, op) => {
     try {
-      const { result, luts } = tools.perform(snapshot(), rect, op);
+      const swap = op === "rotate90" || op === "rotate270";
+      const target = op === "paste" ? tools.clipboard() : swap ? {w:rect.h,h:rect.w} : rect;
+      const area = {...rect, w:Math.max(rect.w,target.w), h:Math.max(rect.h,target.h)};
+      if (area.x + area.w > width || area.y + area.h > height) throw new Error("範囲が盤面からはみ出すため中止");
+      const before = snapshot(area);
+      const { result, luts } = tools.perform(before, {...rect,x:0,y:0}, op);
       if (op === "copy" || op === "cut") report(rect.w + "×" + rect.h + " をコピー");
       if (luts) {
-        remember();
-        replace(luts);
+        remember(area, before.luts);
+        replace(area, luts);
       }
-      return result;
+      return {...result,x:rect.x,y:rect.y};
     } catch (error) {
       fail(error);
       return rect;
@@ -310,15 +374,21 @@ async function start(width: number, height: number,
   });
   undo.onclick = () => {
     const old = historyStack.pop();
-    if (old) { replace(old); editor.select(selected); }
+    if (old) { undoCells -= old.luts.length; replace(old.area, old.luts); editor.select(selected); }
     undo.disabled = !historyStack.length;
   };
-  document.querySelector<HTMLButtonElement>("#save")!.onclick = () => {
+  document.querySelector<HTMLButtonElement>("#save")!.onclick = async () => {
+    const id = revision;
+    try {
+    const data = await circuit.file();
+    if (id !== revision) return;
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([binary.encode(snapshot())], { type: "application/octet-stream" }));
-    link.download = "circuit-" + width + "x" + height + ".ncg2dlut";
+    link.href = URL.createObjectURL(data);
+    link.download = fileName("circuit-" + width + "x" + height) + ".ncg2dlut";
     link.click();
+    unsavedFile = false;
     window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch (error) { fail(error); }
   };
   share.onclick = async () => {
     const url = location.href;
@@ -370,7 +440,7 @@ async function start(width: number, height: number,
     }
     loading = true;
     render(false);
-    const factory = await loadEvents().catch(() => undefined);
+    const factory = await loadEvents(frontier).catch(() => undefined);
     if (id !== request) return;
     loading = false;
     if (!factory) {
@@ -392,12 +462,8 @@ async function start(width: number, height: number,
     const newHeight = h.valueAsNumber;
     message.textContent = "";
     if (width === newWidth && height === newHeight) return;
-    if (newWidth * newHeight > maxCells) {
-      message.textContent = "表示できるのは 1048576 セルまで";
-      return;
-    }
-    const lost = configs.some((_, i) =>
-      (i % width >= newWidth || Math.floor(i / width) >= newHeight) && lutAt(i) !== 0n);
+    const lost = (newWidth < width || newHeight < height) && circuit.occupied.some((used, i) =>
+      !!used && (i % width >= newWidth || Math.floor(i / width) >= newHeight));
     if (lost && !confirm("範囲外のセルが消えます。サイズを変更しますか？")) {
       w.valueAsNumber = width;
       h.valueAsNumber = height;
@@ -406,9 +472,7 @@ async function start(width: number, height: number,
     const button = form.querySelector("button")!;
     button.disabled = true;
     try {
-      await start(newWidth, newHeight, {
-        width, configs,
-      }, undefined, waves.settings());
+      await start(newWidth, newHeight, circuit, undefined, waves.settings());
     } catch (error) {
       message.textContent = String(error);
     } finally {
@@ -443,19 +507,20 @@ async function start(width: number, height: number,
 async function open(source?: File) {
   const id = ++revision;
   try {
-    if (source && source.size > fileLimit) throw new Error("回路は1048576セルまで");
     const [, binary] = await api;
     const query = params();
-    const bytes = source ? new Uint8Array(await source.arrayBuffer())
-      : query.has("c") ? await unpack("#c=" + query.get("c")) : await localBytes(query.get("l"));
-    const design = binary.decode(bytes);
+    const large = source && source.size > historyBytes;
+    const small = large ? undefined :
+      binary.decode(source ? new Uint8Array(await source.arrayBuffer())
+        : query.has("c") ? await unpack("#c=" + query.get("c")) : await localBytes(query.get("l")));
+    const design = small ?? await fileDimensions(source!);
     if (id !== revision) return;
     if (source && refreshLink && !confirm("現在の回路を読み込んだ回路に置き換えますか？")) {
       refreshLink();
       return;
     }
-    persist = workspace(source ? null : query.get("l"), report);
-    await start(design.width, design.height, undefined, design, source ? null : query.get("a"));
+    if (!large) persist = workspace(source ? null : query.get("l"), report);
+    await start(design.width, design.height, undefined, small ?? source, source ? null : query.get("a"));
   } catch (error) {
     if (id !== revision) return;
     fail(error);
@@ -481,7 +546,7 @@ download.onclick = async () => {
     const data = await exportProject(params().get("l")!);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));
-    link.download = "circuit.bundle";
+    link.download = fileName("circuit") + ".bundle";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   } catch (error) { window.alert(String(error)); }
@@ -489,20 +554,9 @@ download.onclick = async () => {
 };
 document.querySelector<HTMLButtonElement>("#versions")!.onclick = async () => {
   try {
-    const entries = document.querySelector("#entries")!;
-    const links = await Promise.all((await versions()).map(async item => {
-      const a = document.createElement("a");
-      a.textContent = [new Date(item.time).toLocaleString(), item.repo.slice(0,6),
-        item.change.slice(0,6), item.message || "自動保存"].join("  ");
-      a.href = address(key(item), await fragment(new Uint8Array(item.bytes)));
-      a.target = "_blank";
-      a.rel = "noopener";
-      if (params().get("l") === key(item)) a.setAttribute("aria-current", "page");
-      return a;
-    }));
-    entries.replaceChildren(...links);
+    const [[,codec], ui] = await Promise.all([api, import("./projects.ts")]);
     download.disabled = !synced || !params().has("l");
-    document.querySelector<HTMLDialogElement>("#history")!.showModal();
+    await ui.browse(codec, params().get("l"), () => synced);
     receiving ??= Promise.all([api, import("./receive.ts")]).then(([[, codec], ui]) =>
       ui.setupReceive(codec, () => synced));
     await receiving;

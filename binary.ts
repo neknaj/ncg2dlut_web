@@ -2,8 +2,11 @@ import { loadBinary } from "@neknaj/ncg2dlut-wat";
 
 export type Design = { width: number; height: number; luts: bigint[] };
 const header = 64;
-export const maxCells = 1024 * 1024;
+export const maxSide = 8192;
+export const maxCells = maxSide * maxSide;
+export const historyLimit = 1024 * 1024;
 export const fileLimit = header + 8 * maxCells;
+export const historyBytes = header + 8 * historyLimit;
 export const maxBytes = header + 8 * 4096;
 
 export function address(local: string | null, hash: string) {
@@ -11,15 +14,26 @@ export function address(local: string | null, hash: string) {
 }
 
 function dimensions(w: number, h: number) {
-  if (![w, h].every(n => Number.isInteger(n) && n >= 1 && n <= 4096) || w * h > maxCells)
-    throw new Error("回路の上限は各辺4096、合計1048576セル");
+  if (![w, h].every(n => Number.isInteger(n) && n >= 1 && n <= maxSide))
+    throw new Error("回路は幅・高さともに8192セルまで");
+}
+
+// Bound allocation before the WAT codec validates the complete file in place.
+export async function fileDimensions(file: Blob) {
+  if (file.size < header || file.size > fileLimit) throw new Error("回路ファイルのサイズが不正");
+  const view = new DataView(await file.slice(0, header).arrayBuffer());
+  const width = Number(view.getBigUint64(16, true)), height = Number(view.getBigUint64(24, true));
+  dimensions(width, height);
+  if (file.size !== header + width * height * 8) throw new Error("回路の寸法とファイルサイズが一致しません");
+  return {width, height};
 }
 
 export async function createBinary() {
-  const codec = await loadBinary(new WebAssembly.Memory({ initial: Math.ceil(fileLimit / 65536) }));
+  const codec = await loadBinary(new WebAssembly.Memory({ initial: Math.ceil(historyBytes / 65536) }));
   return {
     encode(design: Design) {
       dimensions(design.width, design.height);
+      if (design.luts.length > historyLimit) throw new Error("履歴に保存できる回路は1048576セルまで");
       return codec.encode(design);
     },
     decode(bytes: Uint8Array) {

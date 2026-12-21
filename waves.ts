@@ -474,7 +474,9 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   picker.setAttribute("aria-label", "波形を追加");
   picker.add(new Option("＋ 信号", ""));
   picker.add(new Option("メイン画面で選択", "board"));
-  boundary.forEach(signal => picker.add(new Option(signal.label, signal.label)));
+  const options = document.createDocumentFragment();
+  for (const signal of boundary) options.append(new Option(signal.label, signal.label));
+  picker.append(options);
   picker.onchange = () => {
     const index = picker.selectedIndex;
     picker.selectedIndex = 0;

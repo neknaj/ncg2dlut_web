@@ -79,13 +79,55 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
   element.className = "overview";
   element.title = "クリックでこの位置を編集";
   let map = element.appendChild(document.createElement("canvas"));
-  map.width = circuit.width;
-  map.height = circuit.height;
+  const large = circuit.width * circuit.height > 4194304;
+  if (!large) {
+    map.width = circuit.width;
+    map.height = circuit.height;
+  }
   const segments = element.appendChild(document.createElement("canvas"));
   const ctx = segments.getContext("2d", {alpha: false})!;
   let renderer: ReturnType<typeof gpu>;
   let area: Region;
   let image: ImageData, pixels: Uint32Array, atlas: Uint32Array;
+
+  // Bound both canvas memory and redraws at subpixel zoom. Aggregate occupied
+  // cells and active signals so an isolated wire survives downsampling.
+  function reducedMap({x,y,cols,rows}: Region, pitch: number) {
+    const scale = Math.min(1, pitch * devicePixelRatio, 2048 / Math.max(cols, rows));
+    const w = map.width = Math.ceil(cols * scale);
+    const h = map.height = Math.ceil(rows * scale);
+    const context = map.getContext("2d", {alpha:false})!;
+    const frame = context.createImageData(w,h);
+    const output = new Uint32Array(frame.data.buffer);
+    const base = new Uint32Array(output.length);
+    const positions = Uint32Array.from({length:cols}, (_, i) => Math.floor(i*w/cols));
+    const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
+    let lastLayout = -1, lastState = -1;
+    function aggregate(input: Uint8Array, ghost: number, target: Uint32Array, color: number) {
+      const stride = circuit.width + 2 * ghost;
+      for (let j = 0; j < rows; j++) {
+        const start = (y+j+ghost)*stride+x+ghost;
+        const row = Math.floor(j*h/rows)*w;
+        for (let i = 0; i < cols; i++) if (input[start+i]) target[row+positions[i]] = color;
+      }
+    }
+    return {
+      paint() {
+        const state = circuit.stateRevision;
+        if (lastLayout === circuit.layoutRevision && state === lastState) return;
+        if (lastLayout !== circuit.layoutRevision) {
+          lastLayout = circuit.layoutRevision;
+          base.fill(palette[0]);
+          aggregate(circuit.occupied,0,base,palette[1]);
+        }
+        lastState = state;
+        output.set(base);
+        aggregate(circuit.states,1,output,palette[2]);
+        context.putImageData(frame,0,0);
+      },
+      dispose() {},
+    };
+  }
 
   function softwareMap() {
     const copy = map.cloneNode(false) as HTMLCanvasElement;
@@ -120,6 +162,8 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
         image = ctx.createImageData(segments.width, segments.height);
         pixels = new Uint32Array(image.data.buffer);
       }
+    } else if (large) {
+      renderer = reducedMap(next, pitch);
     } else if (!renderer) {
       renderer = gpu(map, circuit);
       if (!renderer) renderer = softwareMap();

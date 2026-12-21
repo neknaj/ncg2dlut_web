@@ -108,7 +108,7 @@ export function update(rules: readonly Rule[], edit: Edit): Rule[] {
 }
 
 export function setupEditor(cells: import("./viewport.ts").Cells, circuit: Circuit,
-    lutApi: Awaited<ReturnType<typeof loadLut>>, configs: Rule[][],
+    lutApi: Awaited<ReturnType<typeof loadLut>>,
     apply: (i: number, lut: bigint) => void) {
   const { width } = circuit;
   const { composeLut, lookup } = lutApi;
@@ -116,11 +116,26 @@ export function setupEditor(cells: import("./viewport.ts").Cells, circuit: Circu
   const probe = document.querySelector<HTMLElement>("#probe")!;
   form.replaceChildren();
   probe.replaceChildren();
-  let selected = Math.min(width * 2, configs.length - width);
+  let selected = Math.min(width * 2, width * (circuit.height - 1));
+  // Preserve explicit editor choices only for edited cells. Decode visible LUTs lazily.
+  const edits = new Map<number, Rule[]>();
+  const decoded = new Map<bigint, Rule[]>();
+  function rulesAt(i: number) {
+    const edited = edits.get(i);
+    if (edited) return edited;
+    const lut = circuit.getLut(i % width + 1, Math.floor(i / width) + 1);
+    let rules = decoded.get(lut);
+    if (!rules) {
+      rules = fromLut(lut, lutApi);
+      if (decoded.size >= 512) decoded.clear();
+      decoded.set(lut, rules);
+    }
+    return rules;
+  }
   let testInput = 0;
 
   function currentLut(index = selected) {
-    const [up, right, down, left] = configs[index].map(evaluate);
+    const [up, right, down, left] = rulesAt(index).map(evaluate);
     return composeLut({ up, right, down, left });
   }
 
@@ -204,7 +219,7 @@ export function setupEditor(cells: import("./viewport.ts").Cells, circuit: Circu
   }
 
   function render() {
-    const rules = configs[selected];
+    const rules = rulesAt(selected);
     const lut = currentLut();
     packed.setCustomValidity("");
     packed.value = formatBinary(lut, 64);
@@ -242,7 +257,7 @@ export function setupEditor(cells: import("./viewport.ts").Cells, circuit: Circu
   }
 
   function dispatch(edit: Edit) {
-    configs[selected] = update(configs[selected], edit);
+    edits.set(selected, update(rulesAt(selected), edit));
     apply(selected, currentLut());
     updateLabel(selected);
     render();
@@ -252,7 +267,7 @@ export function setupEditor(cells: import("./viewport.ts").Cells, circuit: Circu
   const focus = new WeakMap<HTMLButtonElement, number>();
   cells.relabel = updateLabel;
   function symbolFor(i: number, side: number, detailed: boolean) {
-    const tables = configs[i].map(evaluate);
+    const tables = rulesAt(i).map(evaluate);
     const key = tables.join() + "/" + side + "/" + detailed;
     let symbol = symbols.get(key);
     if (!symbol) {
@@ -358,22 +373,16 @@ export function setupEditor(cells: import("./viewport.ts").Cells, circuit: Circu
   return {
     currentLut, initial: selected, paintSelection,
     select(i: number) { selected = i; render(); },
-    replace(i: number, lut: bigint) {
-      configs[i] = fromLut(lut, lutApi);
+    replace(i: number) {
+      edits.delete(i);
       updateLabel(i);
     },
   };
 }
 
-export function layout(width: number, height: number, previous?: { width: number; configs: Rule[][] }) {
-  return Array.from({ length: width * height }, (_, i) => {
-    const x = i % width;
-    const y = Math.floor(i / width);
-    if (!previous && y === 2) return wire(1);
-    if (previous && x < previous.width) {
-      const existing = previous.configs[y * previous.width + x];
-      if (existing) return existing;
-    }
-    return labels.map(empty);
-  });
+export function layout(circuit: Circuit, lutApi: Awaited<ReturnType<typeof loadLut>>) {
+  if (circuit.height < 3) return;
+  const [up,right,down,left] = wire(1).map(evaluate);
+  const value = lutApi.composeLut({up,right,down,left});
+  for (let x = 1; x <= circuit.width; x++) circuit.setLut(x, 3, value);
 }

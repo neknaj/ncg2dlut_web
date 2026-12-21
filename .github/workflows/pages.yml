@@ -21,12 +21,17 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: neknaj/ncg2dlut_wat
-          ref: 3331b21521f36b7d9a46556aae711fbee5dcb3c0
+          ref: 854c8bc0ba781f8976a2ea128da420639c061372
           path: ncg2dlut_wat
       - uses: actions/checkout@v6
         with:
+          repository: neknaj/ncg2dlut_rs
+          ref: 449ac3600543a9cbf3f2845d736e1fbd3aecc824
+          path: ncg2dlut_rs
+      - uses: actions/checkout@v6
+        with:
           repository: neknaj/ncg2dlut_vcs
-          ref: 6fc24d73ecf5862cfbe3851921a263d5c92b91a7
+          ref: c44f16d97358a9f6360cc2e7b843eea752625bf7
           path: ncg2dlut_vcs
       - uses: actions/setup-node@v6
         with:

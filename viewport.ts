@@ -61,7 +61,7 @@ export class Cells extends Map<number, HTMLButtonElement> {
       if (this.overview) {
         const size = segmentSize(pitch, devicePixelRatio);
         // The one-pixel map is already bounded by the circuit size.
-        overview.resize(size === 1 ? {x:0, y:0, cols:width, rows:height, size} :
+        overview.resize(size === 1 && width * height <= 4194304 ? {x:0, y:0, cols:width, rows:height, size} :
           {x:left, y:top, cols:right-left, rows:bottom-top, size}, pitch);
         this.draw();
         return;
