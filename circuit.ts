@@ -394,6 +394,16 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       const result = await transferFile();
       return result?.file ?? writeImage(memory,width,height);
     },
+    // Keep the snapshot independent of subsequent edits and runtime state.
+    // The history codec writes its 64-byte header on the private copy.
+    captureLayout() {
+      return new Uint8Array(memory.buffer,0,fileSize).slice();
+    },
+    loadLayout(image: Uint8Array) {
+      if (image.length !== fileSize) throw new RangeError("Invalid layout size");
+      bytes.set(image.subarray(header));
+      reindex();
+    },
     // Copy rows without unpacking LUTs to JS BigInts during resize.
     copyTo(target: Uint8Array, cols: number, rows: number) {
       const n = Math.min(cols, width) * 8;

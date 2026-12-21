@@ -31,8 +31,16 @@ export async function fileDimensions(file: Blob) {
   return {width, height};
 }
 
+export type HistoryJob = {bytes: Uint8Array; seal?: {width: number; height: number}};
+export type HistoryResult = {width: number; height: number; header?: Uint8Array};
+
+let scratch: ReturnType<typeof loadBinary> | undefined;
+let memory: WebAssembly.Memory;
 export async function createBinary() {
-  const codec = await loadBinary(new WebAssembly.Memory({ initial: Math.ceil(historyBytes / 65536) }));
+  // Operations on the codec are synchronous. No view of the shared scratch
+  // space escapes a call, even when multiple projects are open.
+  memory ??= new WebAssembly.Memory({ initial: Math.ceil(historyBytes / 65536) });
+  const codec = await (scratch ??= loadBinary(memory));
   return {
     encode(design: Design) {
       dimensions(design.width, design.height);
@@ -43,6 +51,21 @@ export async function createBinary() {
       const result = codec.decode(bytes);
       dimensions(result.width, result.height);
       return result;
+    },
+    historyImage({bytes,seal}: HistoryJob): HistoryResult {
+      if (bytes.length < header || bytes.length > historyBytes) throw new RangeError("Invalid history image size");
+      const image = new Uint8Array(memory.buffer, 0, bytes.length);
+      image.set(bytes);
+      if (seal) {
+        const {width,height} = seal;
+        dimensions(width,height);
+        if (bytes.length !== header+8*width*height) throw new RangeError("Invalid history image size");
+        const data = codec.sealInPlace(width,height);
+        return {width,height,header:data.slice(0,header)};
+      }
+      const shape = codec.validateInPlace(bytes.length);
+      dimensions(shape.width,shape.height);
+      return shape;
     },
   };
 }

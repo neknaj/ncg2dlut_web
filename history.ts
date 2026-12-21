@@ -52,7 +52,10 @@ export async function localBytes(local: string | null) {
   if (local) {
     const db = await database;
     const item: Revision | undefined = await read(db.transaction("versions").objectStore("versions").get(local.split(".")[2] ?? ""));
-    if (item && key(item) === local) return item.bytes;
+    if (item && key(item) === local) {
+      const {buffer, byteOffset, byteLength} = item.bytes;
+      return buffer instanceof ArrayBuffer ? new Uint8Array(buffer,byteOffset,byteLength) : item.bytes.slice();
+    }
   }
   throw new Error("このブラウザーに該当する回路履歴がありません");
 }
@@ -225,8 +228,10 @@ export function workspace(local: string | null, notify: (s: string) => void, ini
     if (result.fork) notify("元の版から自動分岐しました");
     return key(base);
   }
-  return (bytes: Uint8Array, message = "") => {
-    const task = queue.then(() => save(bytes, message));
+  return (bytes: Promise<Uint8Array>, message = "") => {
+    // Enqueue at edit time. A faster encode (for example after a resize)
+    // must still follow an earlier revision of the same project.
+    const task = queue.then(async () => save(await bytes, message));
     queue = task.then(() => {}, () => {});
     return task;
   };

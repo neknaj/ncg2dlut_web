@@ -9,6 +9,7 @@ import { runFrame, speedControl } from "./speed.ts";
 import { readout } from "./readout.ts";
 import { setupEditor, layout } from "./editor.ts";
 import { createBinary, fragment, address, fileDimensions, historyLimit, historyBytes, unpack, type Design } from "./binary.ts";
+import { sealHistory, validateHistory } from "./history-image.ts";
 import { createTools, selectRange, type Rect } from "./selection.ts";
 import { loadLut } from "@neknaj/ncg2dlut-wat";
 
@@ -140,20 +141,21 @@ function fail(error: unknown) {
 }
 
 async function start(width: number, height: number,
-    previous?: Circuit, restored?: Design | File | null, analyzer?: string | null, ioSettings = ioParams(params()), demoHigh=false,
-    token = ++revision) {
+    previous?: Circuit, restored?: Design | Uint8Array<ArrayBuffer> | File | null, analyzer?: string | null, ioSettings = ioParams(params()), demoHigh=false,
+    token = ++revision, project?: ReturnType<typeof workspace>) {
   incoming?.dispose();
   incoming = undefined;
   const frontier = width * height > 65536;
   let preferRust = new URLSearchParams(location.search).get("runtime") !== "wat";
   const preload = preferRust ? loadEvents(frontier).catch(() => undefined) : undefined;
-  const [circuit, [lutApi, binary, tools]] = await Promise.all([createCircuit(width, height, undefined, error => {
+  const [circuit, [lutApi, ,tools]] = await Promise.all([createCircuit(width, height, undefined, error => {
     preferRust = false;
     console.warn(error);
     report("Rust 版の初期化に失敗したため WAT で実行");
   }), api]);
   if (token !== revision) { circuit.dispose(); return; }
   const large = width * height > historyLimit;
+  let image: {version:number; bytes:Promise<Uint8Array<ArrayBuffer>>} | undefined;
   if (restored instanceof File) {
     incoming = circuit;
     const status = welcome.open ? document.querySelector("#welcome-error")! : notice;
@@ -166,6 +168,10 @@ async function start(width: number, height: number,
       if (incoming === circuit) incoming = undefined;
       if (!incoming && status.textContent === text) status.textContent = "";
     }
+  }
+  else if (restored instanceof Uint8Array) {
+    circuit.loadLayout(restored);
+    image = {version:circuit.layoutRevision,bytes:Promise.resolve(restored)};
   }
   else if (restored) restored.luts.forEach((value,i) =>
     circuit.setLut(i % width + 1, Math.floor(i / width) + 1, value));
@@ -180,6 +186,14 @@ async function start(width: number, height: number,
     nameField.disabled = false;
     showName(restored instanceof File ? restored.name.replace(/\.[^.]*$/, "") : nameField.value);
     persist = workspace(null, report);
+  } else if (project) {
+    persist = project;
+    // Until the new project's first write finishes, the previous name and
+    // memo button would still address the previously open project.
+    nameField.dataset.repo = "";
+    nameField.disabled = true;
+    showName("");
+    checkpoint.disabled = true;
   }
   previous = undefined;
   restored = undefined;
@@ -510,12 +524,18 @@ async function start(width: number, height: number,
       updateAddress();
       return;
     }
-    const bytes = binary.encode(snapshot());
+    const version = circuit.layoutRevision;
+    if (image?.version !== version) {
+      const bytes = sealHistory(circuit.captureLayout(),width,height);
+      image = {version,bytes};
+      bytes.catch(() => { if (image?.bytes === bytes) image = undefined; });
+    }
+    const {bytes} = image;
     const saved = persist(bytes, label).catch(() => {
       report("履歴を保存できません。ファイルで保存してください");
       return null;
     });
-    Promise.all([fragment(bytes), saved]).then(([hash, local]) => {
+    Promise.all([bytes.then(fragment), saved]).then(([hash, local]) => {
       if (id !== revision || oldHash !== location.hash) return;
       circuitAddress = address(local, hash);
       void identify(local).catch(fail);
@@ -736,26 +756,24 @@ async function start(width: number, height: number,
 async function open(source?: File) {
   const id = ++revision;
   try {
-    const [, binary] = await api;
     const query = params();
     // An example is a new project. Existing project links always take precedence.
     const sample = !source && !query.has("l") && !query.has("c") && query.get("example")
       ? (await import("./examples.ts")).openExample(query.get("example")!) : undefined;
     const large = source && source.size > historyBytes;
-    const small = large ? undefined : sample?.design ??
-      binary.decode(source ? new Uint8Array(await source.arrayBuffer())
-        : query.has("c") ? await unpack("#c=" + query.get("c")) : await localBytes(query.get("l")));
-    const design = small ?? await fileDimensions(source!);
+    const bytes = large || sample ? undefined : source ? new Uint8Array(await source.arrayBuffer())
+      : query.has("c") ? await unpack("#c=" + query.get("c")) : await localBytes(query.get("l"));
+    const design = sample?.design ?? (bytes ? await validateHistory(bytes) : await fileDimensions(source!));
     if (id !== revision) return;
     if (source && refreshLink && !confirm("現在の回路を読み込んだ回路に置き換えますか？")) {
       refreshLink();
       return;
     }
-    if (!large) persist = workspace(source ? null : query.get("l"), report, sample?.name);
+    const project = large ? undefined : workspace(source ? null : query.get("l"), report, sample?.name);
     if (sample?.delay && !new URLSearchParams(location.search).has("delay")) setSpeed(sample.delay);
     // Keep one request ID through header validation, CRC and activation.
-    await start(design.width, design.height, undefined, small ?? source,
-      source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? ioParams(query), false, id);
+    await start(design.width, design.height, undefined, sample?.design ?? bytes ?? source,
+      source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? ioParams(query), false, id, project);
     if (welcome.open) welcome.close("open");
   } catch (error) {
     if (id !== revision) return;
