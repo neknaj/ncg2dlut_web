@@ -60,6 +60,17 @@ for (let d=0;d<4;d++) {
   check(wire.input === (d===3) && wire.output === (d===1),"left input, right output");
   const high = connections(0xffffffffffffffffn,d);
   check(!high.input && high.output, "constant output");
+  for (let n=0;n<65536;n++) {
+    // All Boolean functions of four inputs projected onto one output.
+    const bit=n%4;
+    let lut=0n;
+    for(let row=0;row<16;row++) if(n&(1<<row)) lut|=1n<<BigInt(4*row+bit);
+    const mask=1<<d;
+    let used=false;
+    for(let row=0;row<16;row++) if(((n>>row)^(n>>(row^mask)))&1) used=true;
+    const got=connections(lut,d);
+    check(got.input===used && got.output===(n!==0 && bit===d),"port dependency "+d+"/"+n);
+  }
 }
 const reference: number[] = [];
 for (let tick = 0; tick < 3 * sampleLimit; tick++) {

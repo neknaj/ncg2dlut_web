@@ -502,12 +502,15 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const pages = Math.ceil(connected.length/ioPageSize);
     page = Math.min(page,Math.max(0,pages-1));
     ioPage.hidden = !followIO.checked || pages<2;
-    ioPage.replaceChildren();
-    if (!ioPage.hidden) {
+    if (ioPage.hidden) {
+      if (ioPage.length) ioPage.replaceChildren();
+    } else {
+      const options = document.createDocumentFragment();
       for (let i=0; i<pages; i++) {
         const end = Math.min((i+1)*ioPageSize,connected.length);
-        ioPage.add(new Option((i*ioPageSize+1)+"–"+end+" / "+connected.length,String(i)));
+        options.append(new Option((i*ioPageSize+1)+"–"+end+" / "+connected.length,String(i)));
       }
+      ioPage.replaceChildren(options);
       ioPage.value = String(page);
     }
     shownIO = followIO.checked ? connected.slice(page*ioPageSize,(page+1)*ioPageSize)
@@ -746,8 +749,9 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     initial: config.initial,
     syncIO() {
       if (followIO.checked && scanIO()) {
+        const previous = shownIO;
         updateIOPage();
-        refreshSelection();
+        if (previous.length!==shownIO.length || previous.some((s,i)=>s!==shownIO[i])) refreshSelection();
       }
     },
     settings() {

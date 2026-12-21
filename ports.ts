@@ -11,18 +11,18 @@ export type Port = {
 };
 
 const sides = ["up","right","down","left"] as const;
+// Keep just the LUT rows where this input is LOW. The matching HIGH
+// rows are one stride above them, with four bits per truth-table row.
+const lowRows = [0x0f0f0f0f0f0f0f0fn,0x00ff00ff00ff00ffn,0x0000ffff0000ffffn,0x00000000ffffffffn];
+const outputBits = [1n,2n,4n,8n].map(bit => 0x1111111111111111n*bit);
+const shifts = [4n,8n,16n,32n];
 
 export function connections(lut:bigint, dir:number) {
   if (!lut) return {input:false,output:false};
-  const stride = 1<<dir;
-  let input = false, output = false;
-  for (let row=0;row<16;row++) {
-    const bits = Number(lut & 15n);
-    if (bits & stride) output = true;
-    if (!(row & stride) && bits !== Number((lut >> BigInt(4*stride)) & 15n)) input = true;
-    lut >>= 4n;
-  }
-  return {input,output};
+  return {
+    input: ((lut ^ (lut >> shifts[dir])) & lowRows[dir]) !== 0n,
+    output: (lut & outputBits[dir]) !== 0n,
+  };
 }
 
 function portCell(circuit:Circuit, side:Side, index:number) {

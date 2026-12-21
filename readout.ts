@@ -9,7 +9,7 @@ export function canvasReadout(output: HTMLElement, color: string, font: number, 
   const text = document.createTextNode("");
   canvas.append(text);
   output.replaceChildren(canvas);
-  const ctx = canvas.getContext("2d")!;
+  let ctx: CanvasRenderingContext2D | undefined;
   const height = font * 1.5;
   canvas.style.cssText = "display:block;width:" + width + "px;height:" + height + "px;max-width:100%";
   if (align === "right") canvas.style.marginLeft = "auto";
@@ -27,6 +27,7 @@ export function canvasReadout(output: HTMLElement, color: string, font: number, 
       scale = 0;
     }
     if (scale === devicePixelRatio && text.data === value) return;
+    ctx ??= canvas.getContext("2d")!;
     if (scale !== devicePixelRatio) {
       scale = devicePixelRatio;
       canvas.width = Math.ceil(width * scale);

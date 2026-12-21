@@ -26,7 +26,8 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
   const panel=get("panel"), open=get("open"), form=get<HTMLFormElement>("form");
   const config=get<HTMLDetailsElement>("config"), editor=pinEditor();
   const error=get("error"), container=get("monitor");
-  const lookup=new Map(ports.map(p=>[p.side[0].toUpperCase()+p.index,p]));
+  let byName: Map<string,Port> | undefined;
+  const lookup=()=>byName??=new Map(ports.map(p=>[p.side[0].toUpperCase()+p.index,p]));
   const active:Active[]=[];
   // A pending tick may be retried after a live LUT edit. Advance each
   // device's transmitter once and sample only units still connected.
@@ -201,7 +202,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
   async function connect() {
     const values:Record<string,string>={};
     for (const [k,v] of new FormData(form)) values[k]=String(v);
-    const device=connection(editor.kind.value,values,lookup);
+    const device=connection(editor.kind.value,values,lookup());
     const previous=editing;
     if (device.kind==="spk" && !timing.clock) base.open=true;
     checkConnections([...active.filter(a=>a!==previous).map(a=>a.device),device],timing.clock);
@@ -243,7 +244,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
   async function restore() {
     if (!initial) return;
     try {
-      const {items,clock,sync}=readIO(initial,lookup);
+      const {items,clock,sync}=readIO(initial,lookup());
       if (items.length) api=await loadDecoder();
       if (disposed) return;
       timing.apply(clock,sync);
