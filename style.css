@@ -39,7 +39,7 @@ a { color: #ddd }
 #probe output.out { font-size: 0; cursor: default }
 
 #probe button:is(:hover,:focus-visible) { background: #52baff55 }
-.workspace { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) min(26%, 220px) }
+.workspace { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) min(32%, 220px) }
 .bar { padding: 3px 9px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; gap: 8px }
 .bar span { color: #bbb }
 .board { display: flex; overflow: auto; container-type: size }
@@ -76,16 +76,26 @@ a { color: #ddd }
 #cells .port.output { background: orange; color: black }
 #wave { border-top: 4px double #444; min-height: 0 }
 #wave { display: flex; flex-direction: column }
-.wave-tools, .trace { display: flex; align-items: center; gap: 4px; padding: 3px }
-.wave-tools button, .trace button, .trace select { font-size: 14px; padding: 0 5px }
-#traces { overflow: auto; flex: 1 }
-.trace { border-top: 1px solid #252525 }
-.trace canvas { width: 0; min-width: 0; flex: 1 1 0; height: 48px }
+.wave-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px }
+.wave-tools label { font-size: 14px; display: flex; align-items: center; cursor: pointer }
+#follow-cell { width: auto; accent-color: #52baff }
+.wave-tools button, .trace button, .wave-tools select { font-size: 14px; padding: 0 5px }
+#traces { overflow: auto; flex: 1; display: grid; align-content: start; column-gap: 10px; scrollbar-gutter: stable }
+.trace, .wave-ruler {
+  display: grid; grid-template-columns: 122px 14px minmax(0, 1fr) 23px;
+  gap: 4px; align-items: center; padding: 2px 3px; font-size: 13px;
+}
+.trace { border-top: 1px solid #282828 }
+.trace canvas, .wave-ruler canvas { width: 100%; height: 32px; cursor: crosshair }
+.wave-ruler { position: sticky; top: 0; z-index: 1; padding-block: 0; color: #ccc; background: black }
+.wave-ruler span { grid-column: 1 / 3; font: 12px monospace }
+.wave-ruler canvas { height: 18px }
+.trace button { padding: 0 }
 
 .wave-slot { position: relative; width: 1ch; height: 1.5em; font: 15px monospace }
 .wave-slot output { position: absolute; inset: 0; contain: strict; line-height: 1.5 }
 .workspace.collapsed { grid-template-rows: auto minmax(0, 1fr) auto }
-.collapsed #traces, .collapsed .wave-tools button:not(#toggle-wave) { display: none }
+.collapsed #traces, .collapsed .wave-tools > :not(#toggle-wave) { display: none }
 table { border-collapse: collapse; width: 100%; text-align: center }
 .axes { display: inline; font-size: 13px; color: #52baff }
 .truth caption { text-align: left; font: 15px "Klee One", serif; margin: 6px 0 2px }
@@ -119,7 +129,7 @@ aside > * { flex-shrink: 0 }
 @media (max-width: 900px) {
   main { grid-template-columns: minmax(0, 1fr); height: auto }
   aside { border: 0; width: min(100%, 600px); justify-self: center }
-  .workspace { grid-area: 1 / 1; height: calc(70vw + 185px); grid-template-rows: auto minmax(0, 1fr) 148px; border-bottom: 1px solid #444 }
+  .workspace { grid-area: 1 / 1; height: calc(70vw + 240px); grid-template-rows: auto minmax(0, 1fr) 205px; border-bottom: 1px solid #444 }
   .workspace.collapsed { height: calc(70vw + 70px) }
   #cells button { font-size: clamp(9px, 2.5vw, 14px) }
 }
@@ -133,7 +143,6 @@ aside > * { flex-shrink: 0 }
 #signal-menu button { display: block; width: 100%; text-align: left; margin: 2px 0 }
 #size { display: flex; gap: 5px; align-items: center; white-space: nowrap }
 #size input { width: 53px; padding: 0 3px }
-.trace span { flex: 0 0 104px; font-size: 14px }
 th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 @media (max-width: 1100px) { .bar span { display: none } }
 .signal-pad { position: relative; --stroke: clamp(2px, calc(var(--pitch) * .05), 5px) }
@@ -154,10 +163,10 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 .signal-pad.boundary .out::before { opacity: .2 }
 #cells .signal-pad button:is(:hover,:focus-visible):enabled { opacity: 1; background: color-mix(in srgb, currentColor 30%, transparent) }
 #cells .signal-pad button:disabled { opacity: .14; cursor: default }
-.trace span { font-size: 13px; flex-basis: 122px }
 #add-wave { width: 124px }
 @media(max-width: 420px) {
   #add-wave { width: 95px }
+  .wave-tools label { font-size: 12px }
   .wave-tools button { padding-inline: 3px }
 }
 
@@ -189,7 +198,7 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 #cells { user-select: none }
 #cells > button.range { outline: 2px solid #52baff; outline-offset: -2px }
 @media (max-width: 900px) {
-  .workspace { height: calc(70vw + 285px) }
+  .workspace { height: calc(70vw + 342px) }
   .workspace.collapsed { height: calc(70vw + 165px) }
 }
 #cells[hidden] { display: none }

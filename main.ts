@@ -251,9 +251,11 @@ async function start(width: number, height: number,
     syncLink();
   }
   let selected = editor.initial;
+  waves.select(selected);
   selectRange(cells, width, selected, i => {
     selected = i;
     editor.select(i);
+    waves.select(i);
   }, (rect, op) => {
     try {
       const { result, luts } = tools.perform(snapshot(), rect, op);
