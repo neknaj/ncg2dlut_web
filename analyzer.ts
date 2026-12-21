@@ -3,6 +3,29 @@ export const automatic = [...sides].map(d => "s" + d);
 export const sampleLimit = 512;
 export const defaultCount = 32;
 
+// Keep the signal ID independent of its alias. A doubled ! is literal.
+export function splitLabels(settings = "") {
+  const [base, ...pairs] = settings.slice(0, 32768).split("!");
+  const labels = new Map<string,string>();
+  for (let i = 0; i < pairs.length && labels.size < 512; i++) {
+    const pair = pairs[i], colon = pair.indexOf(":");
+    if (colon < 1) continue;
+    const id = pair.slice(0,colon);
+    let name = pair.slice(colon+1);
+    while (pairs[i+1] === "" && i+2 < pairs.length) {
+      name += "!" + pairs[i+2];
+      i += 2;
+    }
+    if (/^[io](?:[URDL][1-9]\d{0,3}|[1-9]\d{0,3}-[1-9]\d{0,3}[URDL])$/.test(id)
+        && name && name.length <= 32) labels.set(id,name);
+  }
+  return {base,labels};
+}
+
+export function labelSuffix(labels:Map<string,string>) {
+  return [...labels].map(([id,name])=>"!" + id + ":" + name.replaceAll("!","!!")).join("");
+}
+
 // Retain exactly one value per tick, including edits while paused.
 export class Samples {
   private readonly data = new Uint8Array(sampleLimit);

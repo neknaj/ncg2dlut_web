@@ -2,7 +2,7 @@ import type { Circuit, Side } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
 import { readout } from "./readout.ts";
 import { setupDecoder } from "./decode.ts";
-import { automatic, cellIndex, defaultCount, moved, readAnalyzer, sampleLimit, Samples, sides, triggered } from "./analyzer.ts";
+import { automatic, cellIndex, defaultCount, labelSuffix, moved, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
 type Signal = { id: string; label: string; input: boolean; read(): number };
@@ -11,8 +11,11 @@ const height = 32, axisHeight = 18;
 const groupSize = 4, minColumnWidth = 500;
 
 export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, circuit: Circuit,
-    settings: string | null | undefined, changed: () => void) {
-  const [analyzer, decoding] = (settings ?? "").split("~", 2);
+    settings: string | null | undefined, changed: () => void, labelsChanged:()=>void) {
+  const {base,labels} = splitLabels(settings ?? "");
+  const [analyzer, decoding] = base.split("~", 2);
+  const caption = (s:Signal) => labels.get(s.id) ?? s.label;
+  let labelRevision = 0;
   const config = readAnalyzer(analyzer, circuit.width, circuit.height);
   let {count, order} = config;
   const countInput = document.querySelector<HTMLInputElement>("#wave-count")!;
@@ -216,8 +219,9 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const row = traces.appendChild(document.createElement("div"));
     row.className = "trace";
     const label = row.appendChild(document.createElement("span"));
-    label.textContent = signal.label;
-    enableMove(row, label);
+    row.dataset.signal = signal.label;
+    label.textContent = caption(signal);
+    enableMove(row, label, signal);
     const slot = row.appendChild(document.createElement("div"));
     slot.className = "wave-slot";
     const value = slot.appendChild(document.createElement("output"));
@@ -323,16 +327,44 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     decoder.setLines(order.flatMap(key => {
       const row = rows.get(key);
       if (!row) return [];
-      const label = row.querySelector("span")!.textContent!;
-      return [{key, label, samples: active.get(label)!.samples}];
+      const trace = active.get(row.dataset.signal!)!;
+      return [{key, label:caption(trace.signal), samples:trace.samples}];
     }));
     arm();
     layout();
   }
 
-  function enableMove(row: HTMLElement, handle: HTMLElement) {
+  function enableMove(row: HTMLElement, handle: HTMLElement, signal:Signal) {
     handle.tabIndex = 0;
-    handle.title = "ドラッグまたは矢印キーで並べ替え";
+    handle.title = signal.label+"　クリックで名前を編集、ドラッグで並べ替え";
+    function rename() {
+      const field = document.createElement("input");
+      field.className = "wave-name";
+      field.maxLength = 32;
+      field.placeholder = signal.label;
+      field.setAttribute("aria-label", signal.label+" のラベル");
+      field.value = labels.get(signal.id) ?? "";
+      handle.replaceWith(field);
+      field.focus();
+      field.select();
+      field.onkeydown = e => {
+        if (e.isComposing) return;
+        if (e.key === "Escape") field.value = labels.get(signal.id) ?? "";
+        if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); field.blur(); }
+      };
+      field.onblur = () => {
+        field.replaceWith(handle);
+        const value = field.value.trim();
+        if ((labels.get(signal.id) ?? "") === value) return;
+        if (value) labels.set(signal.id,value);
+        else labels.delete(signal.id);
+        labelRevision++;
+        handle.textContent = caption(signal);
+        arrange();
+        changed();
+        labelsChanged();
+      };
+    }
     function move(target?: HTMLElement | null) {
       if (!target || row === target) return;
       order = moved(order, row.dataset.key!, target.dataset.key!);
@@ -341,6 +373,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       changed();
     }
     handle.onkeydown = e => {
+      if (e.key === "Enter" || e.key === "F2") {e.preventDefault();rename();return;}
       const delta = {ArrowUp:-1, ArrowDown:1, ArrowLeft:-groupSize, ArrowRight:groupSize}[e.key];
       if (!delta) return;
       e.preventDefault();
@@ -348,14 +381,18 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       move(rows[rows.indexOf(row) + delta]);
     };
     let target: HTMLElement | null = null;
+    let dragged = false;
+    handle.onclick = () => { if (!dragged) rename(); };
     handle.onpointerdown = e => {
       if (e.button !== 0) return;
+      dragged = false;
       handle.setPointerCapture(e.pointerId);
     };
     handle.onpointermove = e => {
       if (!handle.hasPointerCapture(e.pointerId)) return;
       target?.classList.remove("drop-target");
       target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".trace") ?? null;
+      if (target && target !== row) dragged = true;
       if (target !== row) target?.classList.add("drop-target");
       if (target) target.scrollIntoView({block:"nearest"});
     };
@@ -388,7 +425,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   follow.onchange = () => { refreshSelection(); changed(); };
   function arm() {
     source = trigger.value;
-    triggerLabel = source ? trigger.selectedOptions[0].text : "";
+    triggerLabel = source ? [...active.values()].find(t=>t.row.dataset.key===source)?.signal.label ?? "" : "";
     previousTrigger = active.get(triggerLabel)?.signal.read();
     edge.hidden = !source;
   }
@@ -512,11 +549,13 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   document.querySelector<HTMLButtonElement>("#clear-wave")!.onclick = clear;
   return {
     clear, redraw,
+    labels,
+    get labelRevision() { return labelRevision; },
     initial: config.initial,
     settings() {
       const x = selected % circuit.width + 1, y = Math.floor(selected / circuit.width) + 1;
       const flags = Number(follow.checked) + 2 * Number(workspace.classList.contains("collapsed"));
-      const extra = decoder.settings();
+      const extra = decoder.settings()+labelSuffix(labels);
       if (!extra && flags === 1 && x === 1 && y === Math.min(3,circuit.height) && count === defaultCount &&
           !source && order.join() === automatic.join()) return "";
       return ["1",count,x + "-" + y,flags,edge.value + source,...order].join(".") + extra;

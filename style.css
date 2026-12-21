@@ -90,9 +90,21 @@ a { color: #ddd }
   );
 }
 #cells button:not(.port)[aria-pressed=true] { outline: 2px solid white; outline-offset: -2px }
-#cells .port { width: max(25px, 58%); height: max(25px, 58%); place-self: center; border-color: #666; color: #6acbff; contain: paint; transform: translateZ(0) }
-#cells .port[aria-pressed=true] { border-color: #52baff; outline: 4px solid #52baff }
-#cells .port.output { background: orange; color: black }
+#cells .port { width: 96%; height: 96%; min-width: 0; place-self: center; border-color: transparent; color: #777; background: #050505; contain: paint; display: flex; flex-direction: column; align-items: center; justify-content: center; font: clamp(9px,calc(var(--pitch) / 4),15px)/1.1 monospace; gap: 1px }
+#cells .port:is(.connected-in,.connected-out) { border-color: #474747; background: #111; color: #eee; border-radius: 3px }
+#cells .port:hover { border-color: #aaa }
+.port > span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none }
+.port .in-name { color: #84ceff }
+.port .out-name { color: #ffc06b }
+.port .indicators { display: flex; align-items: center; gap: 2px; --unit: clamp(6px,calc(var(--pitch) / 4),20px) }
+.port .indicators:empty { display: none }
+.indicators i { width: calc(2 * var(--unit)); height: var(--unit); border-radius: 20px; border: 1px solid #589fc9; background: #102431; padding: 1px }
+.indicators i::before { content: ""; display: block; height: 100%; aspect-ratio: 1; border-radius: 100%; background: #86bcda }
+.port[aria-pressed=true] i { background: #0084d5; border-color: #91d9ff }
+.port[aria-pressed=true] i::before { margin-left: auto; background: white }
+.indicators b { width: var(--unit); height: var(--unit); border: 1px solid #c98431; border-radius: 50%; background: #35200e }
+.port.output b { background: #ffa500; border-color: #ffd790 }
+#cells .port.output { border-color: orange }
 #wave { border-top: 4px double #444; min-height: 0 }
 #wave { display: flex; flex-direction: column }
 .wave-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px }
@@ -105,7 +117,8 @@ a { color: #ddd }
   gap: 4px; align-items: center; padding: 2px 3px; font-size: 13px;
 }
 .trace { border-top: 1px solid #282828 }
-.trace span { cursor: grab; user-select: none; touch-action: none }
+.trace span { cursor: grab; user-select: none; touch-action: none; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.trace .wave-name { width: 100%; min-width: 0; font-size: 13px; padding: 0 2px }
 .trace span:is(:hover,:focus-visible) { text-decoration: underline }
 .trace.drop-target { outline: 1px solid #52baff; outline-offset: -1px }
 #trigger-source { max-width: 145px }

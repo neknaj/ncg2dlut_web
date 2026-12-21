@@ -1,4 +1,6 @@
 import { paintSegments, segmentAtlas, segmentSize } from "./segments.ts";
+import { connections } from "./ports.ts";
+import { splitLabels, labelSuffix } from "./analyzer.ts";
 import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
 import { speedPosition, speedValue } from "./speed.ts";
 import { createCircuit } from "./circuit.ts";
@@ -13,6 +15,15 @@ function check(ok: boolean, label: string) {
 }
 
 const samples = new Samples();
+const aliases = new Map([["iL3","TX!!:a+b&1"],["o1-3R","信号!"]]);
+const parsed = splitLabels("1.32" + labelSuffix(aliases));
+check(parsed.base === "1.32" && [...aliases].every(([k,v])=>parsed.labels.get(k)===v),"signal label round trip");
+for (let d=0;d<4;d++) {
+  const wire = connections(0x2222222200000000n,d);
+  check(wire.input === (d===3) && wire.output === (d===1),"left input, right output");
+  const high = connections(0xffffffffffffffffn,d);
+  check(!high.input && high.output, "constant output");
+}
 const reference: number[] = [];
 for (let tick = 0; tick < 3 * sampleLimit; tick++) {
   const value = Number(tick % 7 < 2);

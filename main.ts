@@ -2,6 +2,7 @@ import { Cells } from "./viewport.ts";
 import { workspace, localBytes, exportProject, projectName, renameProject } from "./history.ts";
 import { createCircuit, loadEvents, type Circuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
+import { describePort } from "./ports.ts";
 import { speedControl } from "./speed.ts";
 import { readout } from "./readout.ts";
 import { setupEditor, layout } from "./editor.ts";
@@ -189,17 +190,18 @@ async function start(width: number, height: number,
     visible = [...next];
     for (const i of visible) {
       const button = ports[i].button;
-      if (!button.isConnected) board.append(button);
+      if (!button.isConnected) { previousPorts[i] = -1; board.append(button); }
     }
   };
 
   let circuitAddress = "";
   function updateAddress() {
     if (!circuitAddress) return;
-    const settings = waves.settings();
+    const settings = encodeURIComponent(waves.settings()).replaceAll("%3A",":").replaceAll("%2C",",");
     history.replaceState(null, "", circuitAddress + (settings ? "&a=" + settings : ""));
   }
-  const waves = setupWaves(ports, cells, circuit, analyzer, updateAddress);
+  const waves = setupWaves(ports, cells, circuit, analyzer, updateAddress, ()=>render(false));
+  let portLayout = -1, portLabels = -1;
 
   function render(record = true) {
     showTick("tick " + ticks, !running);
@@ -211,16 +213,22 @@ async function start(width: number, height: number,
       badge.classList.toggle("rs", circuit.eventMode);
       badge.title = tick.title = circuit.eventMode ? "Rust / Wasm" : "WAT";
     }
+    const relabel = portLayout !== circuit.layoutRevision || portLabels !== waves.labelRevision;
     if (!cells.overview) visible.forEach(i => {
       const { button, side, index, high } = ports[i];
       const output = circuit.getOutput(side, index);
       const flags = Number(high) * 2 + Number(output);
-      if (previousPorts[i] === flags) return;
+      if (relabel || previousPorts[i] === -1) describePort(circuit,side,index,button,waves.labels);
+      else if (previousPorts[i] === flags) return;
       previousPorts[i] = flags;
       button.setAttribute("aria-pressed", String(high));
       button.classList.toggle("output", output);
-      button.title = side + " " + index + "  in:" + Number(high) + " out:" + Number(output);
+      button.title = button.dataset.description + "  in:" + Number(high) + " out:" + Number(output);
     });
+    if (!cells.overview) {
+      portLayout = circuit.layoutRevision;
+      portLabels = waves.labelRevision;
+    }
     cells.draw();
     editor.paintSelection();
     if (record) waves.record(ticks);

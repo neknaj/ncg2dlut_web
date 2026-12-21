@@ -217,17 +217,16 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         throw new RangeError("Expected a u64 LUT");
       }
       const pos = offset(x, y);
-      if (events && luts.getBigUint64(pos, true) !== lut) {
+      if (luts.getBigUint64(pos,true) === lut) return;
+      if (events) {
         // The event compiler assumes initial LOW. Continue arbitrary edited
         // states in the dense runtime until reset instead of losing pulses.
         useWat();
       }
       luts.setBigUint64(pos, lut, true);
       const active = Number(lut !== 0n);
-      if (occupied[pos / 8] !== active) {
-        occupied[pos / 8] = active;
-        layoutRevision++;
-      }
+      occupied[pos / 8] = active;
+      layoutRevision++;
     },
     getState(x: number, y: number) {
       return read(cell(x, y));
