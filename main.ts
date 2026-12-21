@@ -127,6 +127,7 @@ async function start(width: number, height: number,
   previous = undefined;
   restored = undefined;
   const runtime = document.querySelector<HTMLSelectElement>("#runtime")!;
+  const badge = document.querySelector<HTMLElement>("#runtime-badge")!;
   const fast = document.querySelector<HTMLButtonElement>("#restart-fast")!;
   runtime.title = frontier ? "Rust は出力変化のある辺から隣接セルを更新" : "実行方式を選択";
   let loading = !!preload, request = 0;
@@ -206,7 +207,9 @@ async function start(width: number, height: number,
     if (currentMode !== mode) {
       currentMode = runtime.value = mode;
       fast.hidden = mode !== "edited";
-      tick.title = circuit.eventMode ? "Rust / Wasm" : "WAT";
+      badge.textContent = circuit.eventMode ? "RS" : "WAT";
+      badge.classList.toggle("rs", circuit.eventMode);
+      badge.title = tick.title = circuit.eventMode ? "Rust / Wasm" : "WAT";
     }
     if (!cells.overview) visible.forEach(i => {
       const { button, side, index, high } = ports[i];

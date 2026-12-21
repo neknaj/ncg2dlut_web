@@ -15,7 +15,7 @@ Node.js 24 を使用し、このリポジトリ、ncg2dlut_wat、ncg2dlut_rs、n
 
 すべての回路で Rust 版を優先する。盤面の表示から250 ms経過しても読み込みが続く場合は WAT 版で実行を開始する。Rust 版の準備時に全セルの出力が LOW なら境界入力を保って切り替える。実行中に LUT が変わると WAT 版へ状態を引き継ぐ。「高速モードで再起動」は入力・出力・波形・tick を初期化して Rust 版で再開する。
 
-左上の「実行」で方式を選ぶ。WAT を選ぶと URL に `?runtime=wat` を付ける。従来の `?runtime=events` も使用できる。Rust 版の読み込み・初期化に失敗した場合は WAT 版で実行する。
+左上の「実行」で方式を選ぶ。tick 左のバッジは現在の実行方式を RS（Rust）または WAT で示す。WAT を選ぶと URL に `?runtime=wat` を付ける。従来の `?runtime=events` も使用できる。Rust 版の読み込み・初期化に失敗した場合は WAT 版で実行する。
 
 VCS のビルドには Rust 1.99.1、wasm32-unknown-unknown ターゲット、wasm-bindgen-cli 0.2.129 を使用する。`npm run dev`、`npm test`、`npm run build` は VCS の Wasm を自動生成する。開発版は隣の WAT と VCS のソースを参照する。公開済みの WAT 0.2.0 には必要な API がない。Pages ではワークフローで指定した WAT と VCS のコミットをビルドする。
 

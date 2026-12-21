@@ -22,6 +22,9 @@ input { width: 64px; background: black }
 a { color: #ddd }
 .controls, .presets { display: flex; flex-wrap: wrap; gap: 4px; align-items: center }
 .controls label { white-space: nowrap }
+.controls > button { padding-inline: 3px }
+#runtime-badge { flex: 0 0 32px; text-align: center; font: bold 12px/18px monospace; border: 1px solid; border-radius: 3px; color: #e6c58a; background: #292014 }
+#runtime-badge.rs { color: #91d8ff; background: #102532 }
 .presets [data-wire] { flex: 1; font: 18px/1.25 sans-serif }
 .delay-control, .wave-window { display: flex; align-items: center; gap: 4px; white-space: nowrap }
 .delay-control { flex: 1 1 100%; font-size: 14px }
@@ -37,7 +40,7 @@ a { color: #ddd }
 .wave-window { flex: 1 1 230px; margin-inline: 6px }
 #wave-count { width: 50px }
 /* Isolate changing counters so text updates do not relayout the circuit grid. */
-.tick-slot { position: relative; flex: 1; min-width: 12ch; height: 1.5em; font: 16px monospace; text-align: right }
+.tick-slot { position: relative; flex: 1; min-width: 9ch; height: 1.5em; font: 16px monospace; text-align: right }
 #tick { position: absolute; inset: 0; contain: strict; white-space: nowrap; line-height: 1.5 }
 #rules { margin: 10px 0 }
 #rules div { display: grid; grid-template-columns: 18px minmax(0,1fr) repeat(4, 24px); align-items: center; gap: 2px; margin: 4px 0 }
