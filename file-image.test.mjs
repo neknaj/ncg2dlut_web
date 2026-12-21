@@ -91,6 +91,13 @@ if (!isMainThread) {
     sourceBoard.setLut(4,1,1n);
     sourceBoard.setLut(12,25,0x0123456789abcdefn);
     sourceBoard.step();
+    // The source is too small for a sparse index. Expanding it should
+    // still let the large destination project just these three sites.
+    const expanded=await createCircuit(1025,1025);
+    await expanded.resizeFrom(sourceBoard);
+    assert.deepEqual(expanded.occupiedSites,new Set([0,3,24*1025+11]));
+    assert.equal(expanded.getLut(12,25),0x0123456789abcdefn);
+    expanded.dispose();
     for (const [w,h,loss] of [[17,40,false],[19,48,false],[12,25,false],
         [11,40,true],[17,24,true],[16,39,false],[1,1,true],[20,10,true]]) {
       assert.equal(await sourceBoard.wouldClip(w,h),loss);

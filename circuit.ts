@@ -363,21 +363,21 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     return false;
   }
 
-  async function copyRows(target: Uint8Array, index: Uint8Array, cols: number, rows: number, signal: AbortSignal) {
+  async function copyRows(target: Uint8Array, index: Uint8Array, cols: number, rows: number, signal: AbortSignal,
+      indexRange?: (start: number, length: number) => void) {
     if (sites) {
       const positions = [...sites];
-      const kept = new Set<number>();
       await visitRange(0,positions.length,k => {
         const pos = positions[k], y = Math.floor(pos/width), x = pos%width;
         if (x < cols && y < rows) {
           const dest = y*cols+x;
           target.set(bytes.subarray(pos*8,pos*8+8),dest*8);
           index[dest] = 1;
-          kept.add(dest);
+          indexRange?.(dest,1);
         }
         return false;
       },signal);
-      return kept;
+      return;
     }
     const span = Math.min(cols,width);
     await visitRange(0,Math.min(rows,height),y => {
@@ -391,6 +391,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       const dest = y*cols+left;
       target.set(bytes.subarray((start+left)*8,(start+right)*8),dest*8);
       index.set(used.subarray(left,right),dest);
+      indexRange?.(dest,right-left);
       return false;
     },signal);
   }
@@ -489,9 +490,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     copyRows,
     async resizeFrom(other: {copyRows: typeof copyRows}) {
       if (layoutRevision) throw new Error("Resize requires a new circuit");
-      const kept = await other.copyRows(bytes,occupied,width,height,lifetime.signal);
+      await other.copyRows(bytes,occupied,width,height,lifetime.signal,trackSites ? indexSites : undefined);
       lifetime.signal.throwIfAborted();
-      sites = trackSites ? kept : undefined;
       layoutRevision++;
     },
     // Read the active buffer once per paint. step() swaps its identity.
