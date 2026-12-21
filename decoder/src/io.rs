@@ -49,11 +49,14 @@ pub struct Terminal {
 impl Terminal {
     #[wasm_bindgen(constructor)]
     pub fn new(bit: u32) -> Self {
+        let bit = bit.clamp(1, 1_000_000);
         Self {
-            bit: bit.clamp(1, 1_000_000),
-            remaining: 0,
+            bit,
+            // Begin with one idle bit. A byte queued before the first tick
+            // still needs a falling edge after the circuit starts LOW.
+            remaining: bit,
             pending: VecDeque::new(),
-            frame: 0,
+            frame: 0x200,
             at: 10,
             last: false,
             elapsed: 0,
@@ -537,16 +540,18 @@ mod tests {
         }
     }
     #[test]
-    fn serial_loopback() {
-        for bit in [1, 2, 3, 8] {
+    fn serial_loopback_from_reset() {
+        for bit in [1, 2, 3, 4, 8] {
             let mut serial = Terminal::new(bit);
-            serial.sample(true);
-            serial.send(b"hello\0\xff");
-            for _ in 0..bit * 75 {
+            assert!(serial.send(b"\0hello\xff"));
+            for tick in 0..bit * 71 {
                 let high = serial.drive();
+                if tick < bit {
+                    assert!(high);
+                }
                 serial.sample(high);
             }
-            assert_eq!(serial.take(), b"hello\0\xff");
+            assert_eq!(serial.take(), b"\0hello\xff");
             assert_eq!(serial.errors(), 0);
         }
     }
