@@ -7,6 +7,7 @@ import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
 import { createCircuit } from "./circuit.ts";
 import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
 import { overviewPixels } from "./paint.ts";
+import { reducedPixels } from "./overview.ts";
 import { glyph, inputOffsets, outputAt } from "./glyph.ts";
 import { fromLut, update, type Rule } from "./editor.ts";
 import { loadLut, U, L, D, R } from "@neknaj/ncg2dlut-wat";
@@ -305,6 +306,71 @@ circuit.setLut(5, 3, 0n);
 circuit.reset();
 check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && color(14) === "8,8,8,255", "clear LUT and reset");
 
+// Compare the reduced map and the uploaded region to a cell-by-cell projection.
+{
+  const width = 23, height = 16, stride = width + 2;
+  const view = {x:3, y:2, cols:17, rows:11}, w = 7, h = 5;
+  const source = {width, states:new Uint8Array(stride*(height+2)), occupied:new Uint8Array(width*height),
+    stateRevision:0, layoutRevision:0, changes:undefined as Uint32Array | undefined};
+  const output = new Uint32Array(w*h), displayed = new Uint32Array(w*h);
+  const paint = reducedPixels(source, view, w, h, output);
+  const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
+  const cell = (x:number, y:number) => (y+view.y)*width + x+view.x;
+  const state = (i:number) => i + 2*Math.floor(i/width) + stride+1;
+  function verify() {
+    const dirty = paint();
+    if (dirty) for (let y=dirty.y; y<dirty.y+dirty.rows; y++) {
+      const start = y*w + dirty.x;
+      displayed.set(output.subarray(start,start+dirty.cols),start);
+    }
+    const expected = new Uint8Array(w*h);
+    for (let y=0; y<view.rows; y++) for (let x=0; x<view.cols; x++) {
+      const i = cell(x,y), p = Math.floor(y*h/view.rows)*w + Math.floor(x*w/view.cols);
+      expected[p] = Math.max(expected[p], source.states[state(i)] ? 2 : source.occupied[i]);
+    }
+    check(expected.every((v,i)=>displayed[i]===palette[v] && output[i]===palette[v]), "reduced map and dirty region");
+    return dirty;
+  }
+  function change(...updates: [number,number][]) {
+    source.stateRevision++;
+    source.changes = Uint32Array.from(updates, ([i,value]) => {
+      source.states[state(i)] = value;
+      return (i << 4) | value;
+    });
+    return verify();
+  }
+  source.states.fill(15);
+  for (let y=0; y<view.rows; y++) source.states.fill(0,state(cell(0,y)),state(cell(view.cols,y)));
+  const a = cell(0,0), b = cell(2,2), end = cell(16,10);
+  source.occupied[b] = 1;
+  verify();
+  check(!verify(), "unchanged reduced map");
+  check(!change([cell(-1,0),0],[cell(17,10),0]), "changes outside the viewport");
+  change([a,1],[b,2]);
+  check(!change([a,0]), "another active cell keeps the pixel lit");
+  check(!change([b,0],[a,8]), "simultaneous falling and rising cells");
+  change([a,0]);
+  check(!change([a,1],[a,0]), "batched pulse ends LOW");
+  check(change([a,0],[a,8])?.cols===1, "batched cell ends HIGH");
+  check(change([a,2],[a,0])?.cols===1, "batched cell returns to LOW");
+  const corner = change([end,15]);
+  check(corner?.x===w-1 && corner.y===h-1 && corner.cols===1 && corner.rows===1, "last reduced pixel");
+  source.states[state(end)] = 0;
+  source.stateRevision++;
+  change([a,1]); // Missed a revision: a partial update would leave the last pixel lit.
+  source.occupied[b] = 0;
+  source.layoutRevision++;
+  verify();
+  source.states.fill(0);
+  source.changes = undefined;
+  source.stateRevision++;
+  verify();
+  for (let i=0; i<300; i++) change([a,i%2]); // Reuse the per-pass visitation marks.
+  for (let i=0; i<source.states.length; i++) source.states[i] = i%19===0 ? 1 : 0;
+  source.changes = undefined;
+  source.stateRevision++;
+  verify();
+}
 
 check(segmentSize(3.99, 1) === 1 && segmentSize(2, 2) === 4, "physical pixel threshold");
 const rgba = new Uint8Array(segmentAtlas(4).buffer);

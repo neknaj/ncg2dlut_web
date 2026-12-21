@@ -192,3 +192,33 @@ measured.stepN(512);
 measured.stepN(0x100000000);
 assert.deepEqual(calls,["init",512,0xffffffff,1]);
 measured.dispose();
+
+// A sparse frame is reusable only until a newer revision replaces it.
+const frames=[Uint32Array.of((5<<4)|2),new Uint32Array(),undefined,Uint32Array.of(1)];
+class DeltaSource {
+  stepN() {}
+  takeChanges() { return frames.shift(); }
+  snapshot() { return Uint8Array.of(0,0,0,0,0,8); }
+  free() {}
+}
+const mirror=await createCircuit(3,2,DeltaSource);
+try {
+  mirror.step();
+  const first=mirror.changes;
+  assert.deepEqual(first,Uint32Array.of(82));
+  assert.equal(mirror.states[13],2);
+  mirror.step();
+  assert.equal(mirror.stateRevision,1);
+  assert.equal(mirror.changes,first);
+  mirror.step();
+  assert.equal(mirror.changes,undefined);
+  assert.equal(mirror.stateRevision,2);
+  assert.equal(mirror.states[13],8);
+  mirror.step();
+  assert.deepEqual(mirror.changes,Uint32Array.of(1));
+  mirror.selectWat();
+  mirror.step();
+  assert.equal(mirror.changes,undefined);
+  mirror.reset();
+  assert.equal(mirror.changes,undefined);
+} finally { mirror.dispose(); }

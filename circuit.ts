@@ -46,6 +46,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   const luts = new DataView(memory.buffer, header, lutSize);
   const bytes = new Uint8Array(memory.buffer, header, lutSize);
   let layoutRevision = 0, stateRevision = 0;
+  let changedCells: Uint32Array | undefined;
   const occupied = new Uint8Array(memory.buffer, fileSize + 2 * size, width * height);
   let current = new Uint8Array(memory.buffer, fileSize, size);
   let next = new Uint8Array(memory.buffer, fileSize + size, size);
@@ -59,7 +60,10 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     if (!dirty || !events) return;
     const changes = events.takeChanges?.();
     if (changes) {
-      if (changes.length) stateRevision++;
+      if (changes.length) {
+        stateRevision++;
+        changedCells = changes;
+      }
       for (const change of changes) {
         const i = change >>> 4;
         current[i + 2 * Math.floor(i / width) + width + 3] = change & 15;
@@ -68,6 +72,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       return;
     }
     const state = events.snapshot();
+    changedCells = undefined;
     stateRevision++;
     for (let y = 0; y < height; y++) {
       current.set(state.subarray(y * width, (y + 1) * width), (y + 1) * stride + 1);
@@ -176,6 +181,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       dirty = true;
       return;
     }
+    changedCells = undefined;
     for (let i = 0; i < ticks; i++) {
       runtime.next(width, height, header, current.byteOffset, next.byteOffset);
       stateRevision++;
@@ -230,6 +236,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     // Read the active buffer once per paint. step() swaps its identity.
     get layoutRevision() { return layoutRevision; },
     get stateRevision() { materialize(); return stateRevision; },
+    // Changes from the immediately preceding state revision, when available.
+    get changes(): Readonly<Uint32Array> | undefined { materialize(); return changedCells; },
     get states(): Readonly<Uint8Array> { materialize(); return current; },
     get eventMode() { return compile || !!events; },
     selectWat() {
@@ -299,6 +307,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       if (ticks) advance(ticks);
     },
     reset() {
+      changedCells = undefined;
       stateRevision++;
       events?.free();
       events = undefined;

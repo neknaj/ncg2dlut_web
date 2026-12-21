@@ -2,6 +2,98 @@ import { paintSegments, segmentAtlas, type Region } from "./segments.ts";
 import type { Circuit } from "./circuit.ts";
 import { overviewPixels } from "./paint.ts";
 
+const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
+type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes">;
+type Bounds = Omit<Region, "size">;
+
+// A pixel is bright if any cell in its footprint is active. The inverse
+// of floor(cell * pixels / cells) starts at ceil(pixel * cells / pixels).
+export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: number, h: number, output: Uint32Array) {
+  const {width} = circuit;
+  const stride = width + 2;
+  const left = Uint32Array.from({length:w+1}, (_, i) => x + Math.ceil(i*cols/w));
+  const top = Uint32Array.from({length:h+1}, (_, i) => y + Math.ceil(i*rows/h));
+  const base = new Uint8Array(w*h);
+  const visited = new Uint8Array(w*h);
+  let lastLayout = -1, lastState = -1, pass = 0;
+
+  function active(input: Readonly<Uint8Array>, pitch: number, start: number, end: number, u: number) {
+    const a = left[u], b = left[u+1];
+    for (let row = start; row < end; row += pitch) {
+      for (let i = row+a; i < row+b; i++) if (input[i]) return true;
+    }
+    return false;
+  }
+
+  // Empty bands are common on both sparsely populated boards and LOW frames.
+  // Load four bytes at a time, even when the padded row starts unaligned.
+  function empty(data: DataView, start: number, end: number, pitch: number) {
+    for (let row = start; row < end; row += pitch) {
+      let i = row+x;
+      const stop = i+cols;
+      for (; i <= stop-4; i += 4) if (data.getUint32(i)) return false;
+      for (; i < stop; i++) if (data.getUint8(i)) return false;
+    }
+    return true;
+  }
+
+  function full(input: Readonly<Uint8Array>, layout: boolean) {
+    const data = new DataView(input.buffer, input.byteOffset, input.byteLength);
+    const pitch = layout ? width : stride;
+    const offset = layout ? 0 : stride+1;
+    let changed = 0;
+    for (let v = 0, p = 0; v < h; v++) {
+      const start = top[v]*pitch+offset, end = top[v+1]*pitch+offset;
+      const blank = empty(data, start, end, pitch);
+      for (let u = 0; u < w; u++, p++) {
+        const on = !blank && active(input, pitch, start, end, u);
+        if (layout) base[p] = Number(on);
+        else {
+          const color = palette[on ? 2 : base[p]];
+          changed |= output[p] ^ color;
+          output[p] = color;
+        }
+      }
+    }
+    return changed !== 0;
+  }
+
+  function partial(input: Readonly<Uint8Array>, changes: Readonly<Uint32Array>) {
+    if (++pass > 255) { visited.fill(0); pass = 1; }
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (const change of changes) {
+      const index = change >>> 4, row = Math.floor(index / width);
+      const i = index - row*width - x, j = row - y;
+      if (i < 0 || i >= cols || j < 0 || j >= rows) continue;
+      const u = Math.floor(i*w/cols), v = Math.floor(j*h/rows), p = v*w+u;
+      if (visited[p] === pass) continue;
+      visited[p] = pass;
+      // A batch can list a cell more than once. Check its final state, then
+      // the other cells sharing this pixel if that signal went LOW.
+      const on = input[index + 2*row + stride+1] ||
+        active(input, stride, (top[v]+1)*stride+1, (top[v+1]+1)*stride+1, u);
+      const color = palette[on ? 2 : base[p]];
+      if (output[p] === color) continue;
+      output[p] = color;
+      x0 = Math.min(x0,u); y0 = Math.min(y0,v);
+      x1 = Math.max(x1,u); y1 = Math.max(y1,v);
+    }
+    if (x1 >= 0) return {x:x0, y:y0, cols:x1-x0+1, rows:y1-y0+1};
+  }
+
+  return (): Bounds | undefined => {
+    const state = circuit.stateRevision;
+    const layout = lastLayout !== circuit.layoutRevision;
+    if (!layout && state === lastState) return;
+    const changes = !layout && state === lastState+1 ? circuit.changes : undefined;
+    lastState = state;
+    lastLayout = circuit.layoutRevision;
+    if (layout) full(circuit.occupied, true);
+    if (changes && changes.length <= Math.max(1, output.length/8)) return partial(circuit.states, changes);
+    if (full(circuit.states, false)) return {x:0, y:0, cols:w, rows:h};
+  };
+}
+
 // Upload one byte per cell. The display palette is independent of LUT contents.
 function gpu(canvas: HTMLCanvasElement, circuit: Circuit) {
   const gl = canvas.getContext("webgl2", {
@@ -98,32 +190,11 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
     const h = map.height = Math.ceil(rows * scale);
     const context = map.getContext("2d", {alpha:false})!;
     const frame = context.createImageData(w,h);
-    const output = new Uint32Array(frame.data.buffer);
-    const base = new Uint32Array(output.length);
-    const positions = Uint32Array.from({length:cols}, (_, i) => Math.floor(i*w/cols));
-    const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
-    let lastLayout = -1, lastState = -1;
-    function aggregate(input: Uint8Array, ghost: number, target: Uint32Array, color: number) {
-      const stride = circuit.width + 2 * ghost;
-      for (let j = 0; j < rows; j++) {
-        const start = (y+j+ghost)*stride+x+ghost;
-        const row = Math.floor(j*h/rows)*w;
-        for (let i = 0; i < cols; i++) if (input[start+i]) target[row+positions[i]] = color;
-      }
-    }
+    const update = reducedPixels(circuit, {x,y,cols,rows}, w, h, new Uint32Array(frame.data.buffer));
     return {
       paint() {
-        const state = circuit.stateRevision;
-        if (lastLayout === circuit.layoutRevision && state === lastState) return;
-        if (lastLayout !== circuit.layoutRevision) {
-          lastLayout = circuit.layoutRevision;
-          base.fill(palette[0]);
-          aggregate(circuit.occupied,0,base,palette[1]);
-        }
-        lastState = state;
-        output.set(base);
-        aggregate(circuit.states,1,output,palette[2]);
-        context.putImageData(frame,0,0);
+        const dirty = update();
+        if (dirty) context.putImageData(frame,0,0,dirty.x,dirty.y,dirty.cols,dirty.rows);
       },
       dispose() {},
     };
