@@ -30,6 +30,9 @@ export function eventSession(width:number,height:number,luts:Uint8Array) {
         worker.postMessage({init,inputs,limit,budget,observe} satisfies Command);
         init=undefined;
         inputs=[];
+      }).finally(()=>{
+        rejectPending=undefined;
+        worker.onmessage=worker.onmessageerror=worker.onerror=null;
       });
     },
     dispose() {
