@@ -14,10 +14,17 @@ if (!isMainThread) {
 } else {
   globalThis.location=new URL("./public/index.html",import.meta.url);
   globalThis.Worker=class extends Worker {
+    closed=false;
     constructor(url) {
       super(new URL(import.meta.url),{workerData:url.href});
-      this.on("message",data=>this.onmessage({data}));
-      this.on("error",error=>this.onerror({message:error.message,preventDefault(){}}));
+      // Node can deliver an already queued reply during asynchronous
+      // termination. The browser discards it when the session closes.
+      this.on("message",data=>{if (!this.closed) this.onmessage({data});});
+      this.on("error",error=>{if (!this.closed) this.onerror({message:error.message,preventDefault(){}});});
+    }
+    terminate() {
+      this.closed=true;
+      return super.terminate();
     }
   };
   const Rust=class { constructor() { throw new Error("Expected a background engine"); } };
