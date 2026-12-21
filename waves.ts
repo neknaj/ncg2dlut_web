@@ -34,13 +34,16 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   const workspace = document.querySelector(".workspace")!;
   const toggle = document.querySelector<HTMLButtonElement>("#toggle-wave")!;
   const picker = document.querySelector<HTMLSelectElement>("#add-wave")!;
+  const pinRange = ports.length > 512 ? document.createElement("select") : undefined;
   const menu = document.querySelector<HTMLElement>("#signal-menu")!;
   const follow = document.querySelector<HTMLInputElement>("#follow-cell")!;
   const followIO = document.querySelector<HTMLInputElement>("#follow-io")!;
   const ioPage = document.querySelector<HTMLSelectElement>("#io-page")!;
   followIO.checked = config.followIO;
   let page = config.page;
-  let connected: Signal[] = [];
+  // Each pin has two slots, input then output. Only the active page needs
+  // labels and readers, even on a board with every edge connected.
+  let connected: number[] = [];
   let shownIO: Signal[] = [];
   let ioRevision = -1;
   follow.checked = config.follow;
@@ -234,7 +237,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
 
   function updateInput(signal: Signal) {
-    if (signal.input && portsById.has(signal.id)) {
+    if (signal.input && portSignal(signal.id)) {
       labelRevision++;
       labelsChanged();
     }
@@ -315,19 +318,32 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     };
   }
 
-  const boundary = ports.flatMap(port => {
-    const { button, side, index } = port;
+  const directions = ["up", "right", "down", "left"] as const;
+  const bySide: Record<Port["side"], Port[]> = {up:[], right:[], down:[], left:[]};
+  for (const port of ports) bySide[port.side].push(port);
+  // Allocate signal objects only for pins requested by a picker or trace.
+  // Pinned and automatically followed traces must share the same object.
+  const boundary = new Map<Port,Signal[]>();
+  function portSignals(port: Port) {
+    const existing = boundary.get(port);
+    if (existing) return existing;
+    const { side, index } = port;
     const name = names[side] + index;
     const id = side[0].toUpperCase() + index;
     const signals = [
       { id: "i" + id, label: name + " 入力", input: true, read: () => Number(port.high) },
       { id: "o" + id, label: name + " 出力", input: false, read: port.output },
     ];
-    bind(button, () => signals);
+    boundary.set(port,signals);
     return signals;
-  });
+  }
 
-  const directions = ["up", "right", "down", "left"] as const;
+  function portSignal(id: string) {
+    const side = directions[sides.indexOf(id[1])];
+    const pin = bySide[side]?.[Number(id.slice(2))-1];
+    if (pin) return portSignals(pin)[id[0]==="i" ? 0 : 1];
+  }
+
   function cellSignals(i: number) {
     const x = i % circuit.width + 1;
     const y = Math.floor(i / circuit.width) + 1;
@@ -346,11 +362,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
 
   let selected = -1;
   expand(!config.collapsed);
-  const portsById = new Map(boundary.map(s => [s.id, s]));
   for (const id of order) {
     if (automatic.includes(id) || config.unpinned.has(id)) continue;
     const i = cellIndex(id.slice(1,-1), circuit.width, circuit.height);
-    const signal = i === undefined ? portsById.get(id) : cellSignals(i).find(s => s.id === id);
+    const signal = i === undefined ? portSignal(id) : cellSignals(i).find(s => s.id === id);
     if (signal) {
       pinned.add(signal.label);
       ensureRow(signal);
@@ -475,16 +490,17 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       }
       ioPage.value = String(page);
     }
-    shownIO = followIO.checked ? connected.slice(page*ioPageSize,(page+1)*ioPageSize) : [];
+    shownIO = followIO.checked ? connected.slice(page*ioPageSize,(page+1)*ioPageSize)
+      .map(slot=>portSignals(ports[slot>>1])[slot&1]) : [];
   }
   function scanIO() {
     if (ioRevision===circuit.layoutRevision) return false;
     ioRevision=circuit.layoutRevision;
-    const next:Signal[] = [];
-    ports.forEach(({side,index},i)=>{
-      const {input,output} = portConnections(circuit,side,index);
-      if (input) next.push(boundary[2*i]);
-      if (output) next.push(boundary[2*i+1]);
+    const next:number[] = [];
+    ports.forEach((port,i)=>{
+      const {input,output} = portConnections(circuit,port.side,port.index);
+      if (input) next.push(2*i);
+      if (output) next.push(2*i+1);
     });
     if (next.length===connected.length && next.every((s,i)=>s===connected[i])) return false;
     connected=next;
@@ -498,7 +514,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     if (followIO.checked) {
       // Do not grow the URL as the user browses pages of automatic rows.
       order = order.filter(id => {
-        const signal = portsById.get(id);
+        const signal = portSignal(id);
         return !signal || pinned.has(signal.label) || io.has(signal.label);
       });
     }
@@ -530,7 +546,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     changed();
   };
   function externalInput(id:string) {
-    return id.startsWith("i") && portsById.has(id);
+    return id.startsWith("i") && !!portSignal(id);
   }
   function arm() {
     source = trigger.value;
@@ -576,6 +592,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     board.querySelectorAll(".signal-pad").forEach(pad => pad.remove());
     for (const source of sources.keys()) source.inert = false;
     picker.hidden = false;
+    if (pinRange) pinRange.hidden = false;
     cancel.hidden = true;
     document.removeEventListener("keydown", escapeSelection);
     document.removeEventListener("pointerdown", dismissOutside);
@@ -596,6 +613,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     if (target) document.addEventListener("pointerdown", dismissOutside);
     board.classList.add("picking");
     picker.hidden = true;
+    if (pinRange) pinRange.hidden = true;
     cancel.hidden = false;
     cancel.focus({ preventScroll: true });
     document.addEventListener("keydown", escapeSelection);
@@ -638,19 +656,37 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
 
   cancel.onclick = finishSelection;
-  picker.replaceChildren();
   picker.setAttribute("aria-label", "波形を追加");
-  picker.add(new Option("＋ 信号", ""));
-  picker.add(new Option("メイン画面で選択", "board"));
-  const options = document.createDocumentFragment();
-  for (const signal of boundary) options.append(new Option(signal.label, signal.label));
-  picker.append(options);
-  picker.onchange = () => {
-    const index = picker.selectedIndex;
-    picker.selectedIndex = 0;
-    if (index === 1) selectOnBoard();
-    if (index >= 2) append(boundary[index - 2]);
-  };
+  function listSignals(pins: Port[]) {
+    const signals = pins.flatMap(portSignals);
+    const options = document.createDocumentFragment();
+    options.append(new Option("＋ 信号", ""), new Option("メイン画面で選択", "board"));
+    for (const signal of signals) options.append(new Option(signal.label, signal.label));
+    picker.replaceChildren(options);
+    picker.onchange = () => {
+      const index = picker.selectedIndex;
+      picker.selectedIndex = 0;
+      if (index === 1) selectOnBoard();
+      if (index >= 2) append(signals[index - 2]);
+    };
+  }
+  // A maximal board has 65,536 boundary signals. Keep just one range
+  // in the native picker, independent of automatic I/O trace paging.
+  if (pinRange) {
+    const pages: Port[][] = [];
+    pinRange.setAttribute("aria-label", "追加する信号のピン範囲");
+    for (const side of directions) {
+      const pins = bySide[side];
+      for (let i=0; i<pins.length; i+=128) {
+        const end = Math.min(i+128,pins.length);
+        pinRange.add(new Option(names[side]+(i+1)+"–"+end,String(pages.length)));
+        pages.push(pins.slice(i,end));
+      }
+    }
+    picker.before(pinRange);
+    pinRange.onchange = () => listSignals(pages[pinRange.selectedIndex]);
+    listSignals(pages[0]);
+  } else listSignals(ports);
   toggle.onclick = () => {
     finishSelection();
     expand(workspace.classList.contains("collapsed"));
@@ -674,11 +710,15 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   document.querySelector<HTMLButtonElement>("#clear-wave")!.onclick = clear;
   return {
     clear, redraw,
+    bindPort(button: HTMLButtonElement, port: Port) {
+      bind(button, () => portSignals(port));
+    },
+    unbindPort: cells.onRemove,
     get recording() { return !frozen && active.size > 0; },
     labels, sharedClock:decoder.sharedClock, setPs2:decoder.setPs2,
-    watchedInput(pin: string) {
-      const signal = portsById.get("i"+pin);
-      return !!signal && pinned.has(signal.label);
+    watchedInput(port: Port) {
+      const signals = boundary.get(port);
+      return !!signals && pinned.has(signals[0].label);
     },
     get labelRevision() { return labelRevision; },
     initial: config.initial,
@@ -696,7 +736,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       if (!extra && !page && flags === 1 && x === 1 && y === Math.min(3,circuit.height) && count === defaultCount &&
           !source && order.join() === automatic.join()) return "";
       const saved = order.map(id=>{
-        const signal=portsById.get(id);
+        const signal=portSignal(id);
         return signal && !pinned.has(signal.label) ? "a"+id : id;
       });
       if (page) saved.push("p"+page);
@@ -717,6 +757,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     dispose() {
       decoder.dispose();
       finishSelection();
+      pinRange?.remove();
       observer.disconnect();
       menu.hidePopover();
     },

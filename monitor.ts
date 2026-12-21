@@ -38,7 +38,7 @@ export function monitor(api:Engine, connection:Connection,
     if (kind==="spk") {
       const pins=lines.filter((p):p is Pin=>!!p);
       const controls=[...new Set(pins)].filter(p=>portConnections(circuit,p.side,p.index).input)
-        .map(p=>({name:labels.get("i"+idFor(p)) ?? idFor(p),state:()=>p.high,toggle:()=>p.button.click()}));
+        .map(p=>({name:labels.get("i"+idFor(p)) ?? idFor(p),state:()=>p.high,toggle:()=>p.toggle()}));
       return speaker(view,api.Speaker,bus,pins.length,clock!,!!opts.dac,opts.lp,controls);
     }
     if (kind==="uart" || kind==="spi") {

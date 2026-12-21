@@ -1,10 +1,11 @@
 import type {Circuit, Side} from "./circuit.ts";
 
 export type Port = {
-  button: HTMLButtonElement;
+  button?: HTMLButtonElement;
   side: Side;
   index: number;
   high: boolean;
+  toggle(): void;
   output(): number;
   driven?: string;
 };
@@ -12,6 +13,7 @@ export type Port = {
 const sides = ["up","right","down","left"] as const;
 
 export function connections(lut:bigint, dir:number) {
+  if (!lut) return {input:false,output:false};
   const stride = 1<<dir;
   let input = false, output = false;
   for (let row=0;row<16;row++) {
@@ -37,6 +39,7 @@ export function portConnections(circuit:Circuit, side:Side, index:number) {
 
 export function describePort(circuit:Circuit, port:Port, aliases:Map<string,string>, watched:boolean) {
   const {side,index,button,high,driven} = port;
+  if (!button) return;
   const {x,y,dir} = portCell(circuit,side,index);
   const {input:used,output} = connections(circuit.getLut(x,y),dir);
   const d = "URDL"[dir];

@@ -189,42 +189,49 @@ async function start(width: number, height: number,
   let timer: number | undefined;
   let frame: number | undefined;
 
-  for (let y = 0; y <= height + 1; y++) {
-    for (let x = 0; x <= width + 1; x += y > 0 && y <= height ? width + 1 : 1) {
-      const edgeX = x === 0 || x === width + 1;
-      const edgeY = y === 0 || y === height + 1;
-      if (edgeX && edgeY) continue;
-      const button = document.createElement("button");
-      button.style.gridArea = (y + 1) + " / " + (x + 1);
-
-      const side: Side = x === 0 ? "left" : x > width ? "right" : y === 0 ? "up" : "down";
-      const index = edgeX ? y : x;
-      const entry: Port = { button, side, index, high: false, output: circuit.outputReader(side, index) };
-      if (demoHigh && side==="left" && index===3) {
-        entry.high=true;
-        circuit.setInput(side,index,true);
-      }
-      ports.push(entry);
-      button.className = "port";
-      button.dataset.pin = side[0].toUpperCase()+index;
-      button.textContent = String(index);
-      button.setAttribute("aria-label", side + " " + index);
-      button.onclick = () => {
-        if (io.intercept(button)) return;
-        if (entry.driven) {
-          warnPort(button, entry.driven, ()=>io.showSettings(entry));
-          return;
-        }
-        hideWarning();
-        // The I/O panel can drive a real input even if it is off screen.
-        if (!entry.high && !(button.isConnected ? button.classList.contains("connected-in")
-            : portConnections(circuit,side,index).input)) return;
-        entry.high = !entry.high;
-        circuit.setInput(side, index, entry.high);
-        render();
-        if (!running) warnPort(button);
-      };
+  // I/O devices and traces keep their pins even when the board is zoomed
+  // out or scrolled away. Only visible pins need a button.
+  function toggle(this: Port) {
+    const {button, side, index, driven} = this;
+    if (driven) {
+      if (button) warnPort(button, driven, ()=>io.showSettings(this));
+      return;
     }
+    hideWarning();
+    if (!this.high && !(button ? button.classList.contains("connected-in")
+        : portConnections(circuit,side,index).input)) return;
+    this.high = !this.high;
+    circuit.setInput(side, index, this.high);
+    render();
+    if (!running && button) warnPort(button);
+  }
+  function addPort(side: Side, index: number) {
+    const high = demoHigh && side==="left" && index===3;
+    if (high) circuit.setInput(side,index,true);
+    ports.push({side, index, high, toggle, output: circuit.outputReader(side, index)});
+  }
+  for (let x=1; x<=width; x++) addPort("up",x);
+  for (let y=1; y<=height; y++) {
+    addPort("left",y);
+    addPort("right",y);
+  }
+  for (let x=1; x<=width; x++) addPort("down",x);
+
+  function mountPort(i: number) {
+    const pin = ports[i];
+    const {side,index} = pin;
+    const x = side==="left" ? 0 : side==="right" ? width+1 : index;
+    const y = side==="up" ? 0 : side==="down" ? height+1 : index;
+    const button = document.createElement("button");
+    button.className = "port";
+    button.dataset.pin = side[0].toUpperCase()+index;
+    button.setAttribute("aria-label", side + " " + index);
+    button.style.gridArea = (y + 1) + " / " + (x + 1);
+    button.style.setProperty("--pin-x", String(x));
+    button.style.setProperty("--pin-y", String(y));
+    button.onclick = () => { if (!io.intercept(button)) pin.toggle(); };
+    waves.bindPort(button,pin);
+    return button;
   }
 
   const previousPorts = new Int8Array(ports.length).fill(-1);
@@ -240,16 +247,17 @@ async function start(width: number, height: number,
       if (!left) next.add(width + 2 * y);
       if (right === width) next.add(width + 2 * y + 1);
     }
-    for (const i of visible) if (!next.has(i)) ports[i].button.remove();
+    for (const i of visible) if (!next.has(i)) {
+      const button = ports[i].button!;
+      waves.unbindPort(button);
+      button.remove();
+      ports[i].button = undefined;
+    }
     visible = [...next];
     if (!target) return;
     for (const i of visible) {
-      const {button, side, index} = ports[i];
+      const button = ports[i].button ??= mountPort(i);
       if (button.parentElement === target) continue;
-      if (target !== board) {
-        button.style.setProperty("--pin-x", String(side==="left" ? 0 : side==="right" ? width+1 : index));
-        button.style.setProperty("--pin-y", String(side==="up" ? 0 : side==="down" ? height+1 : index));
-      }
       previousPorts[i] = -1;
       target.append(button);
     }
@@ -292,12 +300,13 @@ async function start(width: number, height: number,
     const relabel = portLayout !== circuit.layoutRevision || portLabels !== waves.labelRevision;
     visible.forEach(i => {
       const { button, high, driven } = ports[i];
+      if (!button) return;
       const output = !!ports[i].output();
       const flags = (driven ? 4 : 0) + Number(high) * 2 + Number(output);
       const diff = previousPorts[i] ^ flags;
       if (!relabel && !diff) return;
       if (relabel || previousPorts[i] < 0 || (diff & 4) || (!driven && (diff & 2)))
-        describePort(circuit,ports[i],waves.labels,waves.watchedInput(button.dataset.pin!));
+        describePort(circuit,ports[i],waves.labels,waves.watchedInput(ports[i]));
       previousPorts[i] = flags;
       button.setAttribute("aria-pressed", String(high));
       button.classList.toggle("output", output);
