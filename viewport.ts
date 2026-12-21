@@ -106,13 +106,18 @@ export class Cells extends Map<number, HTMLButtonElement> {
       const x = !event && prev.width <= view.clientWidth ? (width + 2) / 2 : Math.max(0, Math.min(width + 2, (px - prev.left) / pitch));
       const y = !event && prev.height <= view.clientHeight ? (height + 2) / 2 : Math.max(0, Math.min(height + 2, (py - prev.top) / pitch));
       fitting = mode === "fit";
-      pitch = requested = Math.max(minimum, Math.min(maximum, size));
-      this.overview = pitch < detail;
+      this.overview = size < detail;
       if (this.overview && board.classList.contains("picking")) {
         document.querySelector<HTMLButtonElement>("#cancel-wave")!.click();
       }
       board.hidden = this.overview;
       preview.hidden = !this.overview;
+      if (fitting && this.overview) {
+        // The overview hint can wrap the toolbar and change the available height.
+        const next = fitSize();
+        if (next && next < detail) size = next;
+      }
+      pitch = requested = Math.max(minimum, Math.min(maximum, size));
       if (this.overview) {
         preview.style.setProperty("--pitch", pitch + "px");
         preview.classList.toggle("tiny", pitch < 20);
@@ -152,9 +157,11 @@ export class Cells extends Map<number, HTMLButtonElement> {
       if (!size) return;
       if (fitting) {
         guided &&= document.body.classList.contains("learning");
-        adjust(guided ? Math.max(detail, size) : size, "fit");
+        const target = guided ? Math.max(detail, size) : size;
+        // The first ResizeObserver notification often repeats the initial fit.
+        if (!bounds || requested !== target) return adjust(target, "fit");
       }
-      else refresh();
+      refresh();
     };
     this.edit = target => {
       if (!this.overview) return;
