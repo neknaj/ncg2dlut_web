@@ -1,4 +1,4 @@
-import type { Circuit } from "./circuit.ts";
+import { packInputs, type Circuit } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
 
 // Bits 0..3 are outputs, 4..7 inputs. The first slot is the background.
@@ -46,10 +46,14 @@ export type Region = {x: number; y: number; cols: number; rows: number; size: nu
 
 export function paintSegments(circuit: Circuit, area: Region, atlas: Uint32Array, pixels: Uint32Array) {
   const {x, y, cols, rows, size} = area;
-  const {occupied, width} = circuit;
+  // Fetch the event runtime's snapshot once instead of crossing the Wasm
+  // boundary for the cell and all four neighbours on every iteration.
+  const {occupied, width, states} = circuit;
+  const stride = width + 2;
   for (let v = 0; v < rows; v++) for (let u = 0; u < cols; u++) {
-    const input = circuit.getInputs(x + u + 1, y + v + 1);
-    const output = circuit.getState(x + u + 1, y + v + 1);
+    const i = (y + v + 1) * stride + x + u + 1;
+    const input = packInputs(states[i - stride], states[i + 1], states[i + stride], states[i - 1]);
+    const output = states[i];
     const empty = !input && !output && !occupied[(y + v) * width + x + u];
     let src = (input * 16 * size + output) * size, dst = (v * cols * size + u) * size;
     for (let j = 0; j < size; j++, src += size * 16, dst += size * cols) {

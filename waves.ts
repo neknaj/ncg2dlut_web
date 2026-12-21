@@ -1,6 +1,7 @@
 import type { Circuit, Side } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
-import { automatic, cellIndex, defaultCount, moved, readAnalyzer, sampleLimit, sides, triggered } from "./analyzer.ts";
+import { readout } from "./readout.ts";
+import { automatic, cellIndex, defaultCount, moved, readAnalyzer, sampleLimit, Samples, sides, triggered } from "./analyzer.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
 type Signal = { id: string; label: string; input: boolean; read(): number };
@@ -29,7 +30,8 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   const menu = document.querySelector<HTMLElement>("#signal-menu")!;
   const follow = document.querySelector<HTMLInputElement>("#follow-cell")!;
   follow.checked = config.follow;
-  const active = new Map<string, { signal: Signal; row: HTMLElement; samples: number[] }>();
+  type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void };
+  const active = new Map<string, Trace>();
   const pinned = new Set<string>();
   let followed = new Set<string>();
   let lastTick = -1;
@@ -114,28 +116,25 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     }
   }
 
-  function draw(signal: Signal, row: HTMLElement, history: number[]) {
-    const canvas = row.querySelector("canvas")!;
+  function draw({signal, samples: history, canvas, show}: Trace) {
     const width = widths.get(canvas);
     if (!width) return;
     const color = signal.input ? inputColor : outputColor;
-    const value = row.querySelector("output")!;
-    const sample = String(history.at(-1 - (cursor ?? 0)) ?? "–");
-    if (value.value !== sample) value.value = sample;
+    show(String(history.at(-1 - (cursor ?? 0)) ?? "–"));
     const ctx = prepare(canvas, width, height);
     const pitch = width / count;
     const start = Math.max(0, history.length - count);
     const left = width - (history.length - start) * pitch;
     ctx.fillStyle = color.off;
     for (let i = start; i < history.length; i++) {
-      if (history[i]) ctx.fillRect(left + (i - start) * pitch, 5, pitch, height - 10);
+      if (history.at(i)) ctx.fillRect(left + (i - start) * pitch, 5, pitch, height - 10);
     }
     grid(ctx, width, height);
     ctx.strokeStyle = color.on;
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (let i = start; i < history.length; i++) {
-      const y = history[i] ? 5 : height - 5;
+      const y = history.at(i) ? 5 : height - 5;
       ctx.lineTo(left + (i - start) * pitch, y);
       ctx.lineTo(left + (i - start + 1) * pitch, y);
     }
@@ -156,7 +155,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
         axis.key = key;
       }
     }
-    for (const { signal, row, samples } of active.values()) draw(signal, row, samples);
+    for (const trace of active.values()) draw(trace);
   }
 
   function point(next?: number) {
@@ -165,7 +164,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     redraw();
   }
   traces.onpointermove = event => {
-    if (!(event.target instanceof HTMLCanvasElement)) return point();
+    if (!(event.target instanceof HTMLCanvasElement) || !widths.has(event.target)) return point();
     const width = widths.get(event.target) ?? 0;
     const n = count - 1 - Math.floor(event.offsetX * count / width);
     point(n >= 0 && n < count ? n : undefined);
@@ -173,10 +172,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   traces.onpointerleave = () => point();
 
   function remove(label: string) {
-    const row = active.get(label)?.row;
-    if (row) {
-      observer.unobserve(row.querySelector("canvas")!);
-      row.remove();
+    const trace = active.get(label);
+    if (trace) {
+      observer.unobserve(trace.canvas);
+      trace.row.remove();
     }
     active.delete(label);
   }
@@ -218,10 +217,13 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const slot = row.appendChild(document.createElement("div"));
     slot.className = "wave-slot";
     const value = slot.appendChild(document.createElement("output"));
-    value.style.color = signal.input ? inputColor.on : outputColor.on;
-    observer.observe(row.appendChild(document.createElement("canvas")));
+    const show = readout(value, signal.input ? inputColor.on : outputColor.on);
+    const canvas = row.appendChild(document.createElement("canvas"));
+    observer.observe(canvas);
     row.appendChild(document.createElement("button"));
-    active.set(signal.label, { signal, row, samples: [signal.read()] });
+    const samples = new Samples();
+    samples.record(signal.read());
+    active.set(signal.label, { signal, row, canvas, show, samples });
     return row;
   }
 
@@ -486,7 +488,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   };
 
   function clear() {
-    for (const { samples } of active.values()) samples.length = 0;
+    for (const { samples } of active.values()) samples.clear();
     frozen = false;
     previousTrigger = active.get(triggerLabel)?.signal.read();
     rearm.hidden = true;
@@ -531,9 +533,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
           }
           previousTrigger = next;
         }
-        if (tick === lastTick) samples.pop();
-        samples.push(next);
-        if (samples.length > sampleLimit) samples.shift();
+        samples.record(next, tick === lastTick);
       }
       lastTick = tick;
       if (paint) redraw();

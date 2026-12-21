@@ -3,6 +3,7 @@ import { workspace, localBytes, versions, key, exportProject } from "./history.t
 import { createCircuit, loadEvents, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
 import { speedControl } from "./speed.ts";
+import { readout } from "./readout.ts";
 import { setupEditor, layout, fromLut, type Rule } from "./editor.ts";
 import { createBinary, fragment, address, fileLimit, maxCells, unpack, type Design } from "./binary.ts";
 import { createTools, selectRange } from "./selection.ts";
@@ -83,7 +84,8 @@ async function start(width: number, height: number,
   board.style.setProperty("--rows", String(height + 2));
   const play = document.querySelector<HTMLButtonElement>("#play")!;
   const step = document.querySelector<HTMLButtonElement>("#step")!;
-  const tick = document.querySelector("#tick")!;
+  const tick = document.querySelector<HTMLOutputElement>("#tick")!;
+  const showTick = readout(tick, "#eee", true);
   const cells = new Cells();
   const ports: { button: HTMLButtonElement; side: Side; index: number; high: boolean }[] = [];
   let ticks = 0;
@@ -144,7 +146,7 @@ async function start(width: number, height: number,
   const waves = setupWaves(ports, cells, circuit, analyzer, updateAddress);
 
   function render(record = true) {
-    tick.textContent = "tick " + ticks;
+    showTick("tick " + ticks, !running);
     if (requested) {
       const name = circuit.eventMode ? "Rust / Wasm" : "WAT";
       if (tick.getAttribute("title") !== name) tick.setAttribute("title", name);
@@ -174,6 +176,7 @@ async function start(width: number, height: number,
   let pending = false;
   function stop() {
     if (pending) { render(false); pending = false; }
+    if (!running) showTick("tick " + ticks, true);
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     window.clearInterval(timer);

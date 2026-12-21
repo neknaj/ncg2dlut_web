@@ -1,5 +1,5 @@
-import { segmentAtlas, segmentSize } from "./segments.ts";
-import { moved, readAnalyzer, triggered } from "./analyzer.ts";
+import { paintSegments, segmentAtlas, segmentSize } from "./segments.ts";
+import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
 import { speedPosition, speedValue } from "./speed.ts";
 import { createCircuit } from "./circuit.ts";
 import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
@@ -11,6 +11,25 @@ import { loadLut, U, L, D, R } from "@neknaj/ncg2dlut-wat";
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label);
 }
+
+const samples = new Samples();
+const reference: number[] = [];
+for (let tick = 0; tick < 3 * sampleLimit; tick++) {
+  const value = Number(tick % 7 < 2);
+  samples.record(value);
+  reference.push(value);
+  if (reference.length > sampleLimit) reference.shift();
+  if (tick % 5 === 0) {
+    samples.record(1 - value, true);
+    reference[reference.length - 1] = 1 - value;
+  }
+  check(samples.length === reference.length && samples.at(-1) === reference.at(-1) &&
+    reference.every((v, i) => samples.at(i) === v), "wave history tick " + tick);
+}
+samples.clear();
+check(samples.at(0) === undefined && samples.at(-1) === undefined, "clear wave history");
+samples.record(1, true);
+check(samples.length === 1 && samples.at(-1) === 1 && samples.at(-2) === undefined, "first paused sample");
 
 for (const n of [-65535, -256, -3, -1, 0, 1, 20, 500]) {
   check(speedValue(speedPosition(n)) === n, "speed round trip " + n);
@@ -219,6 +238,22 @@ const rgba = new Uint8Array(segmentAtlas(4).buffer);
 const pixel = (x: number, y: number) => rgba.slice((y*64+x)*4, (y*64+x+1)*4).join();
 check(pixel(0,0) === "17,30,39,255" && pixel(1,1) === "39,28,7,255", "dim input and output");
 check(pixel(0,4) === "82,186,255,255" && pixel(5,1) === "255,165,0,255", "bright input and output");
+const area = {x: 2, y: 1, cols: 3, rows: 2, size: 4};
+const frame = new Uint32Array(12 * 8);
+const atlas4 = segmentAtlas(4);
+circuit.setLut(4, 2, 0xaaaaaaaaaaaaaaaan);
+circuit.setInput("right", 3, true);
+circuit.setInput("down", 4, true);
+circuit.step();
+paintSegments(circuit, area, atlas4, frame);
+for (let y = 0; y < area.rows; y++) for (let x = 0; x < area.cols; x++) {
+  const cx = area.x + x + 1, cy = area.y + y + 1;
+  const input = circuit.getInputs(cx, cy), output = circuit.getState(cx, cy);
+  if (!input && !output) continue;
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+    check(frame[(4*y+j)*12+4*x+i] === atlas4[(4*input+j)*64+4*output+i], "viewport and ghost signals");
+  }
+}
 for (let size = 4; size <= 48; size++) {
   const atlas = segmentAtlas(size);
   // A palette of 256 distinct bitmaps is necessary, but also check every

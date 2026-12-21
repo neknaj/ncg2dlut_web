@@ -3,6 +3,34 @@ export const automatic = [...sides].map(d => "s" + d);
 export const sampleLimit = 512;
 export const defaultCount = 32;
 
+// Retain exactly one value per tick, including edits while paused.
+export class Samples {
+  private readonly data = new Uint8Array(sampleLimit);
+  private head = 0;
+  length = 0;
+
+  clear() {
+    this.length = 0;
+    this.head = 0;
+  }
+
+  record(value: number, replace = false) {
+    if (replace && this.length) {
+      this.data[(this.head + this.length - 1) % sampleLimit] = value;
+    } else if (this.length < sampleLimit) {
+      this.data[this.length++] = value;
+    } else {
+      this.data[this.head] = value;
+      this.head = (this.head + 1) % sampleLimit;
+    }
+  }
+
+  at(index: number) {
+    if (index < 0) index += this.length;
+    if (index >= 0 && index < this.length) return this.data[(this.head + index) % sampleLimit];
+  }
+}
+
 // Positional IDs stay independent of display language and current grid stride.
 export function cellIndex(pos: string, width: number, height: number) {
   if (!/^[1-9]\d{0,3}-[1-9]\d{0,3}$/.test(pos)) return;

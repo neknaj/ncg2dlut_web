@@ -2,6 +2,10 @@ import { loadRuntime } from "@neknaj/ncg2dlut-wat";
 
 export type Side = "up" | "right" | "down" | "left";
 
+export function packInputs(up: number, right: number, down: number, left: number) {
+  return ((up & 4) >> 2) | ((right & 8) >> 2) | ((down & 1) << 2) | ((left & 2) << 2);
+}
+
 interface Events {
   setInput(side: number, index: number, high: boolean): void;
   stepN(count: number): void;
@@ -43,6 +47,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   let next = new Uint8Array(memory.buffer, lutSize + size, size);
   let events: Events | undefined;
   let compile = !!Engine, dirty = false;
+  let lastCell = -1, lastValue = 0;
 
   // Only overview rendering and live edits need a complete padded frame.
   function materialize() {
@@ -56,9 +61,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
 
   function read(i: number) {
     if (!dirty || !events) return current[i];
+    // All four analyzer traces of a cell use the same Wasm read per tick.
+    if (i === lastCell) return lastValue;
     const x = i % stride, y = Math.floor(i / stride);
     if (!x || !y || x > width || y > height) return current[i];
-    return events.getState(x, y);
+    lastValue = events.getState(x, y);
+    lastCell = i;
+    return lastValue;
   }
 
   function startEvents() {
@@ -101,6 +110,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     if (compile) startEvents();
     if (events) {
       events.stepN(1);
+      lastCell = -1;
       dirty = true;
       return;
     }
@@ -143,8 +153,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     },
     getInputs(x: number, y: number) {
       const i = cell(x, y);
-      return ((read(i - stride) & 4) >> 2) | ((read(i + 1) & 8) >> 2)
-           | ((read(i + stride) & 1) << 2) | ((read(i - 1) & 2) << 2);
+      return packInputs(read(i - stride), read(i + 1), read(i + stride), read(i - 1));
     },
     setInput(side: Side, index: number, high: boolean) {
       const { pos, delta, inward, out } = port(side, index);
