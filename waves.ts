@@ -69,6 +69,21 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   });
   observer.observe(traces);
 
+  // Retain every sample, trigger and decoder input. Only the canvases
+  // inside the scroll panel (plus one row of overscan) need repainting.
+  const visibleRows = new WeakSet<Element>();
+  const visibility = new IntersectionObserver(entries => {
+    let needsPaint = false;
+    for (const {target,isIntersecting} of entries) {
+      if (isIntersecting) {
+        visibleRows.add(target);
+        needsPaint = true;
+      } else visibleRows.delete(target);
+      target.classList.toggle("wave-visible", isIntersecting);
+    }
+    if (needsPaint) redraw();
+  }, {root:traces,rootMargin:"40px 0px"});
+
   // Keep all four directions together before advancing to the next column.
   function layout() {
     const capacity = Math.max(1, Math.floor((widths.get(traces) ?? 0) / minColumnWidth));
@@ -183,6 +198,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
 
 
   function redraw() {
+    if (workspace.classList.contains("collapsed")) return;
     const scaleKey = "/" + window.devicePixelRatio + "/" + count + "/" + cursor +
       (captured === undefined ? "" : "/" + (lastTick - captured));
     for (const axis of axes) {
@@ -197,8 +213,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
         axis.key = key;
       }
     }
-    for (const trace of active.values()) draw(trace, scaleKey);
-    if (!workspace.classList.contains("collapsed")) decoder.update(lastTick, frozen);
+    for (const trace of active.values()) {
+      if (visibleRows.has(trace.row)) draw(trace, scaleKey);
+    }
+    decoder.update(lastTick, frozen);
   }
 
   function point(next?: number) {
@@ -217,6 +235,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   function remove(label: string) {
     const trace = active.get(label);
     if (trace) {
+      visibility.unobserve(trace.row);
       observer.unobserve(trace.canvas);
       trace.row.remove();
     }
@@ -267,6 +286,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     if (existing) return existing.row;
     const row = traces.appendChild(document.createElement("div"));
     row.className = "trace";
+    visibility.observe(row);
     const label = row.appendChild(document.createElement("span"));
     row.dataset.signal = signal.label;
     label.textContent = caption(signal);
@@ -759,6 +779,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       finishSelection();
       pinRange?.remove();
       observer.disconnect();
+      visibility.disconnect();
       menu.hidePopover();
     },
     record(tick: number, paint = true) {

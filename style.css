@@ -346,7 +346,7 @@ body > #lesson { position: sticky; z-index: 7; top: 0 }
 #trigger-tail[hidden] { display: none }
 #trigger-after { width: 52px; margin-inline: 3px; font: 14px/1.5 monospace; padding-inline: 2px }
 .trace > canvas, .wave-ruler canvas { width: 100%; height: 32px; cursor: crosshair }
-#tick canvas, .trace canvas, #selected-detail canvas { transform: translateZ(0) }
+#tick canvas, .wave-visible canvas, #selected-detail canvas { transform: translateZ(0) }
 .wave-ruler { position: sticky; top: 0; z-index: 1; padding-block: 0; color: #ccc; background: black }
 .wave-ruler span { grid-column: 1 / 3; font: 12px monospace }
 .wave-ruler canvas { height: 18px }
