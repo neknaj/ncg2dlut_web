@@ -83,6 +83,7 @@ a { color: #ddd }
 @media (min-width:901px) {
   body.learning:has(> #lesson) { display: grid; grid-template-rows: auto minmax(0,1fr); height: 100dvh }
   body.learning:has(> #lesson) main { height: 100%; min-height: 0 }
+  .learning #io-panel { left: 10px; right: auto }
 }
 @media (max-width:1100px) {
   #lesson:not([hidden]) { flex-wrap: wrap; gap: 4px; padding: 4px 6px }
@@ -90,8 +91,12 @@ a { color: #ddd }
   #lesson-actions { margin-left: auto }
   #lesson button { font-size: 13px; padding: 1px 4px }
   #lesson-heading { font-size: 13px }
-  body > #lesson { position: sticky; z-index: 7; top: 0 }
-  .learning #io-panel { top: 135px; max-height: calc(100dvh - 145px) }
+}
+body > #lesson { position: sticky; z-index: 7; top: 0 }
+.learning #io-panel {
+  --guide-top: max(90px, calc(var(--guide-height, 0px) + 6px));
+  top: var(--guide-top);
+  max-height: calc(100dvh - var(--guide-top) - 8px);
 }
 #welcome { width: min(710px,96vw); font-size: 15px }
 #welcome p { margin: 8px 0; line-height: 1.6 }

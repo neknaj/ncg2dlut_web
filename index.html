@@ -173,7 +173,7 @@
   </main>
   <dialog id="welcome" aria-labelledby="welcome-heading">
     <form method="dialog" class="history-heading"><h2 id="welcome-heading">NCG 2D LUT</h2><button value="wire">閉じる</button></form>
-    <p>2次元のグリッドに論理回路を組むシミュレーター。各セルは上下左右の4入力から真理値表（LUT）で4方向の出力を決める。信号は1 tick に1マス進む。</p>
+    <p>NCG 2D LUT は、格子状の盤面で論理回路を作成・実行するシミュレーターである。各セルは上下左右から信号を受け取り、真理値表（LUT）に従って各方向の出力を決める。</p>
     <div class="welcome-columns">
       <section>
         <h3>新しい回路</h3>
@@ -187,13 +187,13 @@
           <button id="welcome-file">ファイルを開く</button>
         </div>
         <small>.ncg2dlut　回路　／　.bundle　履歴付き回路</small>
-        <h3>チュートリアル 第0回　配線</h3>
-        <p>青いスイッチを押すと、8 tick 後に右端の出力が変わる。</p>
+        <h3>チュートリアル 第0回　信号の伝わり方</h3>
+        <p>左端のスイッチをオンにする。信号は 1 tick ごとに右へ 1 セルずつ伝わり、8 tick 後に右端の出力が 1 になる。</p>
         <div id="wire-demo">
           <button type="button" aria-pressed="false" disabled aria-label="配線の入力"></button>
           <span></span><output aria-label="配線の出力">0</output>
         </div>
-        <p>セルを選び、出力の向きごとにルールを設定する。下の波形で入出力の変化を確認できる。</p>
+        <p>「この配線を編集する」を押すと、スイッチの状態を保ったまま編集画面が開く。</p>
         <form method="dialog" class="welcome-actions">
           <button value="wire">この配線を編集する</button>
           <button type="button" id="welcome-tutorial" aria-haspopup="dialog">操作チュートリアル</button>
@@ -213,7 +213,8 @@
   </dialog>
   <dialog id="tutorial" aria-labelledby="tutorial-heading">
     <form method="dialog" class="history-heading"><h2 id="tutorial-heading">操作チュートリアル</h2><button>閉じる</button></form>
-    <p>各回を新しいタブで開く。練習した回路は「編集を続ける」でそのまま使える。</p>
+    <p>各回を選ぶと、練習用の回路が新しいタブで開く。黄色い枠で示した箇所を操作し、「次へ」で進む。</p>
+    <p>「編集を続ける」を押すと案内が閉じ、練習中の回路をそのまま編集できる。</p>
     <div id="lesson-list"></div>
   </dialog>
   <dialog id="examples" aria-labelledby="examples-heading">

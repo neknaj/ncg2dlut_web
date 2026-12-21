@@ -144,10 +144,16 @@ export class Cells extends Map<number, HTMLButtonElement> {
       refresh();
     };
 
+    // The tutorial targets individual cell buttons. Overview mode has only a
+    // canvas, so keep those buttons until the user explicitly fits the board.
+    let guided = document.body.classList.contains("learning");
     const resize = () => {
       const size = fitSize();
       if (!size) return;
-      if (fitting) adjust(size, "fit");
+      if (fitting) {
+        guided &&= document.body.classList.contains("learning");
+        adjust(guided ? Math.max(detail, size) : size, "fit");
+      }
       else refresh();
     };
     this.edit = target => {
@@ -158,7 +164,10 @@ export class Cells extends Map<number, HTMLButtonElement> {
     overview.element.onclick = e => {
       if (!(e.target as Element).closest(".port")) adjust(normal, "center", e);
     };
-    fit.onclick = () => adjust(fitSize(), "fit");
+    fit.onclick = () => {
+      guided = false;
+      adjust(fitSize(), "fit");
+    };
     reset.onclick = () => adjust(normal);
     smaller.onclick = () => adjust(changePitch(requested, -.5, minimum));
     larger.onclick = () => adjust(changePitch(requested, .5, minimum));
@@ -198,7 +207,7 @@ export class Cells extends Map<number, HTMLButtonElement> {
       view.removeEventListener("wheel", wheel);
       overview.dispose();
     };
-    fitting = width * height > 4096 || fitSize() >= detail || document.body.classList.contains("learning");
+    fitting = width * height > 4096 || fitSize() >= detail || guided;
     if (!fitting) {
       view.scrollTo(0, 0);
       adjust(normal);

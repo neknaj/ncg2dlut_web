@@ -12,7 +12,7 @@ export function contents() {
     link.target="_blank";
     link.rel="noopener";
     link.textContent="第"+(i+1)+"回　"+name;
-    link.appendChild(document.createElement("small")).textContent=steps.length+" 手順　↗";
+    link.appendChild(document.createElement("small")).textContent=steps.length+"ステップ　↗";
   });
   dialog.showModal();
 }
@@ -59,6 +59,12 @@ export function practice(query:string) {
     requestAnimationFrame(target);
   });
   observer.observe(stack,{attributes:true,attributeFilter:["open"]});
+  // A wrapped instruction must leave the navigation and the I/O panel accessible.
+  const panel=get("io-panel");
+  const size=new ResizeObserver(()=>{
+    if (bar.parentElement===document.body) panel.style.setProperty("--guide-height",bar.offsetHeight+"px");
+  });
+  size.observe(bar);
   function notice(event:Event) {
     const step=lesson.steps[index];
     if (event.type!==(step.event??"click") || !(event.target instanceof Element) ||
@@ -76,6 +82,8 @@ export function practice(query:string) {
   button("exit").onclick=()=>{
     stop.abort();
     observer.disconnect();
+    size.disconnect();
+    panel.style.removeProperty("--guide-height");
     cancelAnimationFrame(frame);
     marker.remove();
     bar.hidden=true;
