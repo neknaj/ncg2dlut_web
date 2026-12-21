@@ -9,6 +9,22 @@ export function speedPosition(value: number) {
   return Math.sign(value) * Math.log2(Math.abs(value) + 1);
 }
 
+// Start each frame with one tick. Estimate the next clock check from
+// the measured cost, without exceeding the requested number of ticks.
+export function runFrame(limit:number, maxBlock:number, budget:number,
+    advance:(ticks:number)=>void, elapsed:()=>number) {
+  let done=0, block=1;
+  while (done<limit) {
+    advance(block);
+    done+=block;
+    const used=elapsed();
+    const remaining=used>0 ? Math.floor((budget-used)*done/used) : Infinity;
+    if (remaining<1) break;
+    block=Math.min(done+1, maxBlock, remaining, limit-done);
+  }
+  return done;
+}
+
 export function speedControl(onChange: (value: number) => void) {
   const input = document.querySelector<HTMLInputElement>("#delay")!;
   const unit = document.querySelector<HTMLSelectElement>("#delay-unit")!;

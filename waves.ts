@@ -318,7 +318,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const id = side[0].toUpperCase() + index;
     const signals = [
       { id: "i" + id, label: name + " 入力", input: true, read: () => Number(port.high) },
-      { id: "o" + id, label: name + " 出力", input: false, read: () => Number(circuit.getOutput(side, index)) },
+      { id: "o" + id, label: name + " 出力", input: false, read: port.output },
     ];
     bind(button, () => signals);
     return signals;
@@ -331,9 +331,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     return directions.flatMap((dir, bit) => {
       const label = "(" + x + "," + y + ") " + names[dir];
       const id = x + "-" + y + sides[bit];
+      const {input, output} = circuit.cellReaders(x, y, dir);
       return [
-        { id: "i" + id, label: label + "入力", input: true, read: () => (circuit.getInputs(x, y) >> bit) & 1 },
-        { id: "o" + id, label: label + "出力", input: false, read: () => (circuit.getState(x, y) >> bit) & 1 },
+        { id: "i" + id, label: label + "入力", input: true, read: input },
+        { id: "o" + id, label: label + "出力", input: false, read: output },
       ];
     });
   }
@@ -670,6 +671,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   document.querySelector<HTMLButtonElement>("#clear-wave")!.onclick = clear;
   return {
     clear, redraw,
+    get recording() { return !frozen && active.size > 0; },
     labels, sharedClock:decoder.sharedClock, setPs2:decoder.setPs2,
     watchedInput(pin: string) {
       const signal = portsById.get("i"+pin);

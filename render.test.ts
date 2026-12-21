@@ -2,7 +2,7 @@ import { paintSegments, segmentAtlas, segmentSize } from "./segments.ts";
 import { connections } from "./ports.ts";
 import { splitLabels, labelSuffix } from "./analyzer.ts";
 import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
-import { speedPosition, speedValue } from "./speed.ts";
+import { runFrame, speedPosition, speedValue } from "./speed.ts";
 import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
 import { createCircuit } from "./circuit.ts";
 import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
@@ -16,6 +16,17 @@ function check(ok: boolean, label: string) {
 }
 
 const period = timebase(62.5, "ns");
+for (const limit of [0,1,2,7,32,128,513,65535]) {
+  const blocks:number[]=[];
+  const done=runFrame(limit,64,4,n=>blocks.push(n),()=>0);
+  check(done===limit && blocks.reduce((a,b)=>a+b,0)===limit &&
+    blocks.every(n=>Number.isInteger(n) && n>=1 && n<=64), "bounded event batch");
+}
+for (const cost of [0.25,0.5,1,3,12]) {
+  let elapsed=0;
+  const done=runFrame(4096,16,4,n=>{elapsed+=cost*n;},()=>elapsed);
+  check(done===Math.max(1,Math.floor(4/cost)), "restart time estimate at frame boundary");
+}
 check(period.ps === 62500 && period.hz === 16000000 && period.key === "ns-62_5", "decimal period");
 check(timebase(125, "us").hz === timebase(8000, "hz").hz, "period units");
 for (const [value, unit] of [[-1,"ns"],[0,"ms"],[1001,"ms"],[0.9,"ns"],[1.5,"hz"],[NaN,"us"]] as const) {

@@ -5,7 +5,7 @@ import { setupWaves } from "./waves.ts";
 import { describePort, portConnections, type Port } from "./ports.ts";
 import { setupIO } from "./io.ts";
 import { welcomeScreen } from "./welcome.ts";
-import { speedControl } from "./speed.ts";
+import { runFrame, speedControl } from "./speed.ts";
 import { readout } from "./readout.ts";
 import { setupEditor, layout } from "./editor.ts";
 import { createBinary, fragment, address, fileDimensions, historyLimit, historyBytes, unpack, type Design } from "./binary.ts";
@@ -199,7 +199,7 @@ async function start(width: number, height: number,
 
       const side: Side = x === 0 ? "left" : x > width ? "right" : y === 0 ? "up" : "down";
       const index = edgeX ? y : x;
-      const entry: Port = { button, side, index, high: false };
+      const entry: Port = { button, side, index, high: false, output: circuit.outputReader(side, index) };
       if (demoHigh && side==="left" && index===3) {
         entry.high=true;
         circuit.setInput(side,index,true);
@@ -291,8 +291,8 @@ async function start(width: number, height: number,
     }
     const relabel = portLayout !== circuit.layoutRevision || portLabels !== waves.labelRevision;
     visible.forEach(i => {
-      const { button, side, index, high, driven } = ports[i];
-      const output = circuit.getOutput(side, index);
+      const { button, high, driven } = ports[i];
+      const output = !!ports[i].output();
       const flags = (driven ? 4 : 0) + Number(high) * 2 + Number(output);
       const diff = previousPorts[i] ^ flags;
       if (!relabel && !diff) return;
@@ -319,6 +319,14 @@ async function start(width: number, height: number,
   }
 
   let pending = false;
+  // Limit the work between time checks if a quiet board suddenly becomes active.
+  const maxBlock = Math.max(1, Math.min(64, Math.floor(262144 / (width * height))));
+  function observe(count: number) {
+    for (let i = 0; i < count; i++) {
+      io.step();
+      waves.record(++ticks, false);
+    }
+  }
   function stop() {
     if (pending) { render(false); pending = false; }
     if (!running) showTick("tick " + ticks, true);
@@ -344,11 +352,13 @@ async function start(width: number, height: number,
         const budget = speed === 0 && due === undefined ? 4 : 8;
         const limit = Math.min(due ?? Infinity, -speed || (circuit.eventMode || due !== undefined ? 65535 : 256));
         const before = ticks;
-        for (let i = 1; i <= limit; i++) {
-          io.step();
-          waves.record(++ticks, false);
-          const elapsed = performance.now() - start;
-          if (elapsed + elapsed / i >= budget) break;
+        // A hidden analyzer or I/O panel can still observe every tick.
+        const direct = circuit.eventMode && !io.connected && !waves.recording;
+        const done = runFrame(limit, maxBlock, budget, direct ? circuit.stepN : observe,
+          () => performance.now() - start);
+        if (direct && done) {
+          ticks += done;
+          waves.record(ticks, false);
         }
         io.timing.consume(ticks-before);
         if (ticks!==before) render(false);

@@ -29,7 +29,7 @@ export function monitor(api:Engine, connection:Connection,
       const clk=lines[0]!, data=lines[1]!;
       return ps2(view,new api.Ps2(opts.bit),kind==="ps2mouse",opts.bit,(c,d)=>{set(clk,c);set(data,d);});
     }
-    const read = (p:Pin) => circuit.getOutput(p.side,p.index);
+    const read = (p:Pin) => !!p.output();
     function bus() {
       let value=0;
       for (let i=0;i<lines.length;i++) if (lines[i] && read(lines[i]!)) value|=1<<i;

@@ -5,6 +5,7 @@ export type Port = {
   side: Side;
   index: number;
   high: boolean;
+  output(): number;
   driven?: string;
 };
 

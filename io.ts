@@ -275,6 +275,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
       return due??timing.limit();
     },
     // All devices see the same instant, regardless of their order in the UI.
+    get connected() { return active.length > 0; },
     step(){
       for (let i=0;i<active.length;i++) active[i].unit.drive?.();
       circuit.step();

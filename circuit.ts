@@ -52,6 +52,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   let events: Events | undefined;
   let compile = !!Engine, dirty = false;
   let lastCell = -1, lastValue = 0;
+  let observation = 0;
 
   // Only overview rendering and live edits need a complete padded frame.
   function materialize() {
@@ -74,15 +75,39 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     dirty = false;
   }
 
-  function read(i: number) {
-    if (!dirty || !events) return current[i];
+  function readEvent(source: Events, i: number, x: number, y: number) {
     // All four analyzer traces of a cell use the same Wasm read per tick.
     if (i === lastCell) return lastValue;
-    const x = i % stride, y = Math.floor(i / stride);
-    if (!x || !y || x > width || y > height) return current[i];
-    lastValue = events.getState(x, y);
+    lastValue = source.getState(x, y);
     lastCell = i;
     return lastValue;
+  }
+
+  function interior(x: number, y: number) {
+    return x >= 1 && x <= width && y >= 1 && y <= height;
+  }
+
+  function read(i: number) {
+    if (!dirty || !events) return current[i];
+    const x = i % stride, y = Math.floor(i / stride);
+    return interior(x, y) ? readEvent(events, i, x, y) : current[i];
+  }
+
+  // Bind the address once. A signal can feed multiple monitors and the
+  // analyzer, so retain its sampled bit until the next event step.
+  function bitReader(pos: number, mask: number) {
+    const x = pos % stride, y = Math.floor(pos / stride);
+    // Held inputs can change between two samples of the same tick.
+    if (!interior(x, y)) return () => Number((current[pos] & mask) !== 0);
+    let seen = -1, value = 0;
+    return () => {
+      if (!dirty || !events) return Number((current[pos] & mask) !== 0);
+      if (seen !== observation) {
+        value = Number((readEvent(events, pos, x, y) & mask) !== 0);
+        seen = observation;
+      }
+      return value;
+    };
   }
 
   function startEvents() {
@@ -112,17 +137,24 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     return ((y - 1) * width + x - 1) * 8;
   }
 
-  function port(side: Side, index: number) {
+  function pin(x: number, y: number, side: Side) {
+    const pos = cell(x, y);
     switch (side) {
-      case "up": return { pos: cell(index, 1), delta: -stride, out: 1, inward: 4 };
-      case "right": return { pos: cell(width, index), delta: 1, out: 2, inward: 8 };
-      case "down": return { pos: cell(index, height), delta: stride, out: 4, inward: 1 };
-      case "left": return { pos: cell(1, index), delta: -1, out: 8, inward: 2 };
+      case "up": return { pos, delta: -stride, out: 1, inward: 4 };
+      case "right": return { pos, delta: 1, out: 2, inward: 8 };
+      case "down": return { pos, delta: stride, out: 4, inward: 1 };
+      case "left": return { pos, delta: -1, out: 8, inward: 2 };
       default: throw new RangeError("Unknown side");
     }
   }
 
-  function advance() {
+  function port(side: Side, index: number) {
+    const x = side === "left" ? 1 : side === "right" ? width : index;
+    const y = side === "up" ? 1 : side === "down" ? height : index;
+    return pin(x, y, side);
+  }
+
+  function advance(ticks: number) {
     if (compile) {
       try { startEvents(); }
       catch (error) {
@@ -133,14 +165,22 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       }
     }
     if (events) {
-      events.stepN(1);
+      // The Rust ABI takes u32. Preserve the JS safe-integer contract.
+      while (ticks > 0xffffffff) {
+        events.stepN(0xffffffff);
+        ticks -= 0xffffffff;
+      }
+      events.stepN(ticks);
+      observation++;
       lastCell = -1;
       dirty = true;
       return;
     }
-    runtime.next(width, height, header, current.byteOffset, next.byteOffset);
-    stateRevision++;
-    [current, next] = [next, current];
+    for (let i = 0; i < ticks; i++) {
+      runtime.next(width, height, header, current.byteOffset, next.byteOffset);
+      stateRevision++;
+      [current, next] = [next, current];
+    }
   }
 
   function useWat() {
@@ -245,10 +285,18 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       const { pos, out } = port(side, index);
       return (read(pos) & out) !== 0;
     },
-    step: advance,
+    outputReader(side: Side, index: number) {
+      const {pos, out} = port(side, index);
+      return bitReader(pos, out);
+    },
+    cellReaders(x: number, y: number, side: Side) {
+      const {pos, delta, inward, out} = pin(x, y, side);
+      return {input: bitReader(pos + delta, inward), output: bitReader(pos, out)};
+    },
+    step() { advance(1); },
     stepN(ticks: number) {
       if (!Number.isSafeInteger(ticks) || ticks < 0) throw new RangeError("Invalid tick count");
-      for (let i = 0; i < ticks; i++) advance();
+      if (ticks) advance(ticks);
     },
     reset() {
       stateRevision++;
