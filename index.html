@@ -28,9 +28,12 @@
         <span class="tick-slot"><output id="tick">tick 0</output></span>
       </div>
       <h2>cell <span id="selected"></span></h2>
-      <div class="presets">
-        <button id="empty">EMPTY</button><button id="wire">L → R</button>
-        <button id="preset">U L OR → R D</button>
+      <div class="presets" role="group" aria-label="セル全体のプリセット">
+        <button id="empty" title="全出力をLOWにする">EMPTY</button>
+        <button data-wire="0" aria-label="下入力から上出力へ直結" title="下入力から上出力へ直結">↑</button>
+        <button data-wire="1" id="wire" aria-label="左入力から右出力へ直結" title="左入力から右出力へ直結">→</button>
+        <button data-wire="2" aria-label="上入力から下出力へ直結" title="上入力から下出力へ直結">↓</button>
+        <button data-wire="3" aria-label="右入力から左出力へ直結" title="右入力から左出力へ直結">←</button>
       </div>
       <div id="rules"></div>
       <section class="truth">
@@ -47,6 +50,13 @@
         <div>セル単体テスト<br><span>外枠を押して入力</span><br><span>内側に出力</span></div>
       </section>
       <p id="error" role="alert"></p>
+      <h2 id="detail-title">盤面の信号</h2>
+      <div class="detail-space">
+        <div id="selected-detail" role="img" aria-labelledby="detail-title">
+          <canvas width="288" height="288"></canvas>
+          <div id="selected-gates"></div>
+        </div>
+      </div>
     </aside>
     <div class="workspace">
       <header>
@@ -54,9 +64,9 @@
           <label>幅 <input id="width" type="number" min="1" max="4096" required value="8"></label>
           <label>高さ <input id="height" type="number" min="1" max="4096" required value="5"></label>
           <button>適用</button>
-        </form><span class="normal-hint">右クリックで波形を選択</span><span class="pick-hint">外枠が入力・内側が出力</span>
+        </form><span class="normal-hint">右クリックで波形を選択</span><span class="zoom-hint">クリックで編集　Ctrl＋ホイールで拡大縮小</span><span class="pick-hint">外枠が入力・内側が出力</span>
         <div class="files">
-          <button id="overview">全体</button><button id="versions">履歴</button><button id="checkpoint">区切り</button>
+          <button id="versions">履歴</button><button id="checkpoint">区切り</button>
           <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bin,application/octet-stream">
           <button id="save">保存</button><button id="share">URLをコピー</button>
           <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
@@ -69,6 +79,19 @@
         <button data-op="flipX">左右反転</button><button data-op="flipY">上下反転</button>
         <button data-op="fill" title="左上のセルで塗りつぶす">塗る</button><button data-op="clear">消去</button>
         <button id="undo" disabled>元に戻す</button>
+        <div class="zoom" role="group" aria-label="表示倍率">
+          <div class="zoom-track">
+            <button id="zoom-out" title="縮小" aria-label="縮小">−</button>
+            <input id="zoom" type="range" step="any" aria-label="表示倍率" title="端まで動かすと目盛を延長（Ctrl＋ホイールでも変更可）">
+            <button id="zoom-in" title="拡大" aria-label="拡大">＋</button>
+          </div>
+          <div class="zoom-readout">
+            <button id="zoom-value" title="100%に戻す">100%</button>
+            <input id="zoom-exponent" hidden type="number" step="any" required aria-label="倍率 e^x の指数 x" title="倍率 e^x の指数 x（0で100%）">
+          </div>
+          <label class="cell-size"><input id="cell-size" type="number" step="any" required aria-label="1セルの辺の長さ（CSS px）" title="1セルの辺の長さ（CSS px）"> px/セル</label>
+          <button id="overview" title="回路全体を表示">全体</button>
+        </div>
         <output id="notice" role="status"></output>
       </div>
       </header>

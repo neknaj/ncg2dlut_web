@@ -1,5 +1,4 @@
 import { Cells } from "./viewport.ts";
-import { showSignals } from "./signals.ts";
 import { workspace, localBytes, versions, key, exportProject } from "./history.ts";
 import { createCircuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
@@ -86,7 +85,7 @@ async function start(width: number, height: number,
       const edgeX = x === 0 || x === width + 1;
       const edgeY = y === 0 || y === height + 1;
       if (edgeX && edgeY) continue;
-      const button = board.appendChild(document.createElement("button"));
+      const button = document.createElement("button");
       button.style.gridArea = (y + 1) + " / " + (x + 1);
 
       const side: Side = x === 0 ? "left" : x > width ? "right" : y === 0 ? "up" : "down";
@@ -106,13 +105,32 @@ async function start(width: number, height: number,
   }
 
   const previousPorts = new Int8Array(ports.length).fill(-1);
-  const previousSignals = new Int16Array(width * height).fill(-1);
+  let visible: number[] = [];
+  cells.onBounds = (left, top, right, bottom) => {
+    // Port order is top, alternating left/right, then bottom.
+    const next = new Set<number>();
+    for (let x = left; x < right; x++) {
+      if (!top) next.add(x);
+      if (bottom === height) next.add(width + 2 * height + x);
+    }
+    for (let y = top; y < bottom; y++) {
+      if (!left) next.add(width + 2 * y);
+      if (right === width) next.add(width + 2 * y + 1);
+    }
+    for (const i of visible) if (!next.has(i)) ports[i].button.remove();
+    visible = [...next];
+    for (const i of visible) {
+      const button = ports[i].button;
+      if (!button.isConnected) board.append(button);
+    }
+  };
 
   const waves = setupWaves(ports, cells, circuit);
 
-  function render() {
+  function render(record = true) {
     tick.textContent = "tick " + ticks;
-    ports.forEach(({ button, side, index, high }, i) => {
+    if (!cells.overview) visible.forEach(i => {
+      const { button, side, index, high } = ports[i];
       const output = circuit.getOutput(side, index);
       const flags = Number(high) * 2 + Number(output);
       if (previousPorts[i] === flags) return;
@@ -122,18 +140,9 @@ async function start(width: number, height: number,
       button.title = side + " " + index + "  in:" + Number(high) + " out:" + Number(output);
     });
     cells.draw();
-    cells.forEach((cell, i) => {
-      const x = i % width + 1;
-      const y = Math.floor(i / width) + 1;
-      const state = circuit.getState(x, y);
-      const inputs = circuit.getInputs(x, y);
-      const signals = (inputs << 4) | state;
-      if (previousSignals[i] === signals) return;
-      previousSignals[i] = signals;
-      showSignals(cell, inputs, state);
-      cell.title = "(" + x + ", " + y + ") in: " + inputs.toString(2).padStart(4, "0") + " out: " + state.toString(2).padStart(4, "0");
-    });
-    waves.record(ticks);
+    editor.paintSelection();
+    if (record) waves.record(ticks);
+    else waves.redraw();
   }
 
   function advance() {
@@ -142,7 +151,9 @@ async function start(width: number, height: number,
     render();
   }
 
+  let pending = false;
   function stop() {
+    if (pending) { render(false); pending = false; }
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     window.clearInterval(timer);
@@ -158,18 +169,27 @@ async function start(width: number, height: number,
     delay.valueAsNumber = interval;
     if (interval === 0) {
       const batch = () => {
-        const until = performance.now() + 4;
-        // Keep every sample but paint only once. render() records the last tick.
-        for (let i = 1; i < 256 && performance.now() < until; i++) {
+        // Reserve time for drawing. A large circuit may need the entire
+        // simulation budget for a single step, including its wave samples.
+        const start = performance.now();
+        for (let i = 1; i <= 256; i++) {
           circuit.step();
           waves.record(++ticks, false);
+          const elapsed = performance.now() - start;
+          if (elapsed + elapsed / i >= 4) break;
         }
-        advance();
+        render(false);
         frame = requestAnimationFrame(batch);
       };
       frame = requestAnimationFrame(batch);
     } else {
-      timer = window.setInterval(advance, interval);
+      timer = window.setInterval(() => {
+        circuit.step();
+        waves.record(++ticks, false);
+        if (pending) return;
+        pending = true;
+        frame = requestAnimationFrame(() => { pending = false; render(false); });
+      }, interval);
     }
     play.textContent = "stop";
     step.disabled = true;
@@ -212,7 +232,7 @@ async function start(width: number, height: number,
     const label = prompt("この版のメモ")?.trim();
     if (label) syncLink(label);
   };
-  const editor = setupEditor(cells, width, lutApi, configs, (index, lut) => {
+  const editor = setupEditor(cells, circuit, lutApi, configs, (index, lut) => {
     remember();
     circuit.setLut(index % width + 1, Math.floor(index / width) + 1, lut);
     render();
@@ -315,7 +335,6 @@ async function start(width: number, height: number,
       button.disabled = false;
     }
   };
-  cells.bind((_, i) => { previousSignals[i] = -1; });
   cells.mount(board, circuit, render);
   render();
   syncLink();

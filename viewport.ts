@@ -1,4 +1,11 @@
-import type { createCircuit } from "./circuit.ts";
+import { segmentSize } from "./segments.ts";
+import type { Circuit } from "./circuit.ts";
+import { overviewLayer } from "./overview.ts";
+import { signalLayer } from "./paint.ts";
+import {
+  changePitch, detail, fitPitch, maximum, minimum, normal,
+  pitchFromLog, scaleText, trackMax, trackMin, visibleTrack,
+} from "./zoom.ts";
 
 type Bind = (button: HTMLButtonElement, index: number) => void;
 
@@ -7,81 +14,186 @@ export class Cells extends Map<number, HTMLButtonElement> {
   private bindings: Bind[] = [];
   bind(fn: Bind) { this.bindings.push(fn); }
   onRemove = (_button: HTMLButtonElement) => {};
+  afterMount = () => {};
+  onBounds = (_left: number, _top: number, _right: number, _bottom: number) => {};
+  describe = (_button: HTMLButtonElement, _index: number) => {};
   draw = () => {};
   dispose = () => {};
+  edit = () => {};
+  overview = false;
+  detailed = false;
+  relabel = (_index: number) => {};
 
-  mount(board: HTMLElement, circuit: Awaited<ReturnType<typeof createCircuit>>, render: () => void) {
+  mount(board: HTMLElement, circuit: Circuit, render: () => void) {
     const view = board.parentElement!;
     const { width, height } = circuit;
-    const toggle = document.querySelector<HTMLButtonElement>("#overview")!;
-    const canvas = view.appendChild(document.createElement("canvas"));
-    canvas.style.setProperty("--aspect", String(width / height)); canvas.width = width;
-    canvas.height = height;
-    canvas.title = "クリックで拡大";
-    const ctx = canvas.getContext("2d")!;
-    const image = ctx.createImageData(width, height);
-    let overview = width * height > 4096;
+    const fit = document.querySelector<HTMLButtonElement>("#overview")!;
+    const smaller = document.querySelector<HTMLButtonElement>("#zoom-out")!;
+    const larger = document.querySelector<HTMLButtonElement>("#zoom-in")!;
+    const reset = document.querySelector<HTMLButtonElement>("#zoom-value")!;
+    const slider = document.querySelector<HTMLInputElement>("#zoom")!;
+    const track = slider.parentElement!;
+    const cellSize = document.querySelector<HTMLInputElement>("#cell-size")!;
+    const exponent = document.querySelector<HTMLInputElement>("#zoom-exponent")!;
+    cellSize.min = String(minimum);
+    cellSize.max = String(maximum);
+    slider.min = String(trackMin);
+    slider.max = String(trackMax);
+    let requested = normal, pitch = normal, fitting = false;
+    const overview = overviewLayer(view, circuit);
+    const layer = signalLayer(board, circuit);
+    this.describe = layer.describe;
+    this.bind(layer.bind);
+    let bounds = "";
     this.draw = () => {
-      if (!overview) return;
-      let i = 0;
-      for (let y = 1; y <= height; y++) for (let x = 1; x <= width; x++) {
-        const high = circuit.getState(x, y);
-        const shade = high ? 255 : circuit.getLut(x, y) ? 122 : 8;
-        image.data[i++] = shade;
-        image.data[i++] = high ? 160 : shade;
-        image.data[i++] = high ? 32 : shade;
-        image.data[i++] = 255;
-      }
-      ctx.putImageData(image, 0, 0);
+      if (!this.overview) layer.paint(this);
+      else overview.paint();
     };
-    function pitch() { return board.getBoundingClientRect().width / (width + 2); }
+
     const refresh = () => {
-      if (overview) return;
-      const size = pitch();
-      if (!size) return;
-      const left = Math.max(0, Math.floor(view.scrollLeft / size) - 2);
-      const top = Math.max(0, Math.floor(view.scrollTop / size) - 2);
-      const right = Math.min(width, Math.ceil((view.scrollLeft + view.clientWidth) / size) + 1);
-      const bottom = Math.min(height, Math.ceil((view.scrollTop + view.clientHeight) / size) + 1);
+      const left = Math.max(0, Math.floor(view.scrollLeft / pitch) - 2);
+      const top = Math.max(0, Math.floor(view.scrollTop / pitch) - 2);
+      const right = Math.min(width, Math.ceil((view.scrollLeft + view.clientWidth) / pitch) + 1);
+      const bottom = Math.min(height, Math.ceil((view.scrollTop + view.clientHeight) / pitch) + 1);
+      const key = [left, top, right, bottom, pitch, devicePixelRatio].join();
+      if (bounds === key) return;
+      bounds = key;
+      if (this.overview) {
+        const size = segmentSize(pitch, devicePixelRatio);
+        // The one-pixel map is already bounded by the circuit size.
+        overview.resize(size === 1 ? {x:0, y:0, cols:width, rows:height, size} :
+          {x:left, y:top, cols:right-left, rows:bottom-top, size}, pitch);
+        this.draw();
+        return;
+      }
+      this.onBounds(left, top, right, bottom);
+      const wasDetailed = this.detailed;
+      this.detailed = pitch >= 4 * normal;
+      layer.resize(left, top, right - left, bottom - top, pitch, this.detailed);
       for (const [i, button] of this) {
         const x = i % width, y = Math.floor(i / width);
-        if (x >= left && x < right && y >= top && y < bottom) continue;
+        if (x >= left && x < right && y >= top && y < bottom) {
+          if (wasDetailed !== this.detailed) this.relabel(i);
+          continue;
+        }
         this.onRemove(button);
         button.remove();
         this.delete(i);
       }
+      const fragment = document.createDocumentFragment();
       for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
         const i = y * width + x;
         if (this.has(i)) continue;
-        const button = board.appendChild(document.createElement("button"));
+        const button = fragment.appendChild(document.createElement("button"));
         button.style.gridArea = (y + 2) + " / " + (x + 2);
         this.set(i, button);
         for (const bind of this.bindings) bind(button, i);
       }
+      board.append(fragment);
+      this.afterMount();
       render();
     };
-    const show = (all: boolean, x = 0, y = 0) => {
-      overview = all;
-      board.style.display = all ? "none" : "";
-      canvas.hidden = !all;
-      toggle.textContent = all ? "拡大" : "全体";
-      if (all) this.draw();
-      else {
-        const size = pitch();
-        view.scrollTo(x * size - view.clientWidth / 2, y * size - view.clientHeight / 2);
-        refresh();
+
+    const fitSize = () => fitPitch(view.offsetWidth, view.offsetHeight, width + 2, height + 2);
+    const adjust = (size: number, mode: "fit" | "center" | "pointer" = "center", event?: MouseEvent) => {
+      if (!size) return;
+      const preview = overview.element;
+      const rect = view.getBoundingClientRect();
+      const prev = (this.overview ? preview : board).getBoundingClientRect();
+      const px = event?.clientX ?? rect.left + view.clientWidth / 2;
+      const py = event?.clientY ?? rect.top + view.clientHeight / 2;
+      const x = !event && prev.width <= view.clientWidth ? (width + 2) / 2 : Math.max(0, Math.min(width + 2, (px - prev.left) / pitch));
+      const y = !event && prev.height <= view.clientHeight ? (height + 2) / 2 : Math.max(0, Math.min(height + 2, (py - prev.top) / pitch));
+      fitting = mode === "fit";
+      pitch = requested = Math.max(minimum, Math.min(maximum, size));
+      this.overview = pitch < detail;
+      if (this.overview && board.classList.contains("picking")) {
+        document.querySelector<HTMLButtonElement>("#cancel-wave")!.click();
       }
+      board.hidden = this.overview;
+      preview.hidden = !this.overview;
+      if (this.overview) {
+        preview.style.width = (width + 2) * pitch + "px";
+        preview.style.height = (height + 2) * pitch + "px";
+      } else {
+        board.classList.toggle("compact", pitch < normal);
+        board.style.setProperty("--pitch", pitch + "px");
+        // Grid track sizing is rounded by the browser.
+        pitch = board.getBoundingClientRect().width / (width + 2);
+      }
+      const scale = requested / normal;
+      const percent = scaleText(scale * 100) + "%";
+      const log = Math.log10(scale);
+      const {left, right, showPercent} = visibleTrack(log);
+      exponent.hidden = showPercent;
+      reset.textContent = exponent.hidden ? percent : "e^";
+      updateNumbers();
+      slider.value = String(log);
+      track.style.setProperty("--hidden-left", String((left - trackMin) / (trackMax - trackMin)));
+      track.style.setProperty("--hidden-right", String((trackMax - right) / (trackMax - trackMin)));
+      slider.setAttribute("aria-valuetext", percent + " " + cellSize.value + " px/セル");
+      smaller.disabled = requested <= minimum * (1 + 1e-10);
+      larger.disabled = pitch >= maximum - .001;
+      if (fitting) view.scrollTo(0, 0);
+      else view.scrollTo(x * pitch - (mode === "pointer" ? px - rect.left : view.clientWidth / 2),
+                         y * pitch - (mode === "pointer" ? py - rect.top : view.clientHeight / 2));
+      bounds = "";
+      refresh();
     };
-    canvas.onclick = e => show(false, 1 + width * e.offsetX / canvas.clientWidth, 1 + height * e.offsetY / canvas.clientHeight);
-    toggle.onclick = () => show(!overview);
-    const observer = new ResizeObserver(refresh);
+
+    const resize = () => {
+      const size = fitSize();
+      if (!size) return;
+      if (fitting) adjust(size, "fit");
+      else refresh();
+    };
+    this.edit = () => { if (this.overview) adjust(normal); };
+    overview.element.onclick = e => adjust(normal, "center", e);
+    fit.onclick = () => adjust(fitSize(), "fit");
+    reset.onclick = () => adjust(normal);
+    smaller.onclick = () => adjust(changePitch(requested, -.5, minimum));
+    larger.onclick = () => adjust(changePitch(requested, .5, minimum));
+    function updateNumbers() {
+      cellSize.value = String(Number(requested.toPrecision(8)));
+      exponent.value = String(Number(Math.log(requested / normal).toFixed(5)));
+    }
+    for (const field of [cellSize, exponent]) {
+      field.onchange = () => {
+        if (!field.checkValidity()) return updateNumbers();
+        const value = field.valueAsNumber;
+        adjust(field === cellSize ? value : normal * Math.exp(Math.max(Math.log(minimum / normal), value)));
+      };
+      field.onkeydown = event => {
+        if (event.key === "Escape") {
+          updateNumbers();
+          field.blur();
+        } else if (event.key === "Enter" && field.reportValidity()) {
+          field.blur();
+        }
+      };
+    }
+    slider.oninput = () => adjust(pitchFromLog(slider.valueAsNumber));
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 100 : 1);
+      adjust(changePitch(requested, Math.max(-1, Math.min(1, -delta / 200)), minimum), "pointer", event);
+    };
+    view.addEventListener("wheel", wheel, {passive: false});
+    const observer = new ResizeObserver(resize);
     observer.observe(view);
     view.addEventListener("scroll", refresh);
     this.dispose = () => {
       observer.disconnect();
       view.removeEventListener("scroll", refresh);
-      canvas.remove();
+      view.removeEventListener("wheel", wheel);
+      overview.dispose();
     };
-    show(overview);
+    fitting = width * height > 4096 || fitSize() >= detail;
+    if (!fitting) {
+      view.scrollTo(0, 0);
+      adjust(normal);
+    }
+    resize();
   }
 }

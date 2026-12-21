@@ -20,6 +20,8 @@ export async function createCircuit(width: number, height: number) {
   const memory = new WebAssembly.Memory({ initial: Math.ceil(total / 65536) });
   const runtime = await loadRuntime(memory);
   const luts = new DataView(memory.buffer, 0, lutSize);
+  let layoutRevision = 0;
+  const occupied = new Uint8Array(width * height);
   let current = new Uint8Array(memory.buffer, lutSize, size);
   let next = new Uint8Array(memory.buffer, lutSize + size, size);
 
@@ -51,6 +53,10 @@ export async function createCircuit(width: number, height: number) {
 
   return {
     width, height,
+    // Read the active buffer once per paint. step() swaps its identity.
+    get layoutRevision() { return layoutRevision; },
+    get states(): Readonly<Uint8Array> { return current; },
+    get occupied(): Readonly<Uint8Array> { return occupied; },
     getLut(x: number, y: number) {
       return luts.getBigUint64(offset(x, y), true);
     },
@@ -58,7 +64,13 @@ export async function createCircuit(width: number, height: number) {
       if (typeof lut !== "bigint" || lut < 0n || lut > 0xffffffffffffffffn) {
         throw new RangeError("Expected a u64 LUT");
       }
-      luts.setBigUint64(offset(x, y), lut, true);
+      const pos = offset(x, y);
+      luts.setBigUint64(pos, lut, true);
+      const active = Number(lut !== 0n);
+      if (occupied[pos / 8] !== active) {
+        occupied[pos / 8] = active;
+        layoutRevision++;
+      }
     },
     getState(x: number, y: number) {
       return current[cell(x, y)];

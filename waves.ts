@@ -146,7 +146,9 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     }));
   });
 
+  let pickingAll = false;
   function finishSelection() {
+    pickingAll = false;
     if (!board.classList.contains("picking")) return;
     board.classList.remove("picking");
     board.querySelectorAll(".signal-pad").forEach(pad => pad.remove());
@@ -168,15 +170,27 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
 
   function selectOnBoard(target?: HTMLButtonElement) {
+    cells.edit();
     if (target) document.addEventListener("pointerdown", dismissOutside);
     board.classList.add("picking");
     picker.hidden = true;
     cancel.hidden = false;
     cancel.focus({ preventScroll: true });
     document.addEventListener("keydown", escapeSelection);
+    pickingAll = !target;
+    showPads(target);
+  }
+
+  cells.afterMount = () => {
+    if (pickingAll) showPads();
+    else finishSelection();
+  };
+
+  function showPads(target?: HTMLButtonElement) {
+    board.querySelectorAll(".signal-pad").forEach(pad => pad.remove());
     const pads = document.createDocumentFragment();
     for (const [source, getSignals] of sources) {
-      if (target && source !== target) continue;
+      if (!source.isConnected || (target && source !== target)) continue;
       const pad = document.createElement("div");
       pad.className = "signal-pad";
       pad.style.gridArea = source.style.gridArea;
@@ -230,7 +244,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
 
   return {
-    clear,
+    clear, redraw,
     dispose() {
       finishSelection();
       observer.disconnect();

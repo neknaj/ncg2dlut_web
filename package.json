@@ -7,7 +7,7 @@
     "pretest": "npm run vcs:build",
     "prebuild": "npm run vcs:build",
     "predev": "npm run vcs:build",
-    "test": "tsc && node runtime.test.ts && node operations.test.ts",
+    "test": "tsc && node runtime.test.ts && node operations.test.ts && node render.test.ts",
     "build": "tsc && vite build --base=./ --target=es2022",
     "wat:local": "npm --prefix ../ncg2dlut_wat run build && npm install --no-save --no-audit --no-fund --ignore-scripts ../ncg2dlut_wat",
     "dev": "npm run wat:local && vite --host localhost --port 5173 --strictPort",

@@ -1,0 +1,230 @@
+import { segmentAtlas, segmentSize } from "./segments.ts";
+import { createCircuit } from "./circuit.ts";
+import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
+import { overviewPixels } from "./paint.ts";
+import { glyph, inputOffsets, outputAt } from "./glyph.ts";
+import { fromLut, update, type Rule } from "./editor.ts";
+import { loadLut, U, L, D, R } from "@neknaj/ncg2dlut-wat";
+
+function check(ok: boolean, label: string) {
+  if (!ok) throw new Error(label);
+}
+
+check(Math.abs(minimum / normal - 1e-5) < 1e-16 && scaleText(minimum / normal * 100) === "0.001", "zoom minimum");
+check(trackMin === -5 && trackMax === 2 && pitchFromLog(-1) === 4.8 && pitchFromLog(1) === 480, "log endpoints");
+check(visibleTrack(0).left === -1 && visibleTrack(-1).left === -2 && visibleTrack(-2).left === -3, "extend left");
+for (let i = -500; i <= 200; i++) {
+  const log = i / 100;
+  const {left, right, showPercent} = visibleTrack(log);
+  check(showPercent === (log >= -1 && log <= 1), "percent display from 10% through 1000%");
+  check(left >= trackMin && right <= trackMax && left <= log && log <= right, "thumb visible");
+  check(left <= -1 && right >= 1, "normal range remains visible");
+  if (log > -1 && log < 1) check(left === -1 && right === 1, "hide unused decades");
+  check(Math.abs(Math.log10(pitchFromLog(log) / normal) - log) < 1e-12, "zoom round trip");
+}
+const twice = changePitch(changePitch(normal, .5, 1), .5, 1);
+check(Math.abs(twice - normal * 2) < 1e-9, "two clicks double the pitch");
+check(changePitch(1, -1, 1) === 1 && changePitch(maximum, 1, 1) === maximum, "zoom bounds");
+check(fitPitch(200, 100, 20, 40) === 2.45, "height-limited fit");
+
+const known = new Map<number, Rule>([
+  [0, {gate:"LOW", mask:0}], [U, {gate:"BUF", mask:1}], [R, {gate:"BUF", mask:2}],
+  [D, {gate:"BUF", mask:4}], [L, {gate:"BUF", mask:8}],
+]);
+const icon = (...tables: number[]) => decodeURIComponent(glyph(tables, known).image);
+check(!icon(0,0,0,0), "empty cell");
+check(icon(0,0,L,0).includes("Q0 0") && !icon(0,L,0,0).includes("Q0 0"), "turn and straight");
+check(icon(0,L,L,0).includes("circle") && !icon(0,L,U,0).includes("circle"), "junction and crossing");
+for (const values of [[0,L,0,0], [0,0,L,0], [0,L,L,0], [U,0,0,0], [0,L,0,R]]) {
+  const paths = [...icon(...values).matchAll(/<path d="([^"]+)" stroke="([^"]+)"/g)];
+  check(paths.length === 2 && paths[0][1] === paths[1][1] &&
+    paths[0][2] === "#000" && paths[1][2] === "#fff", "continuous black arrow outline");
+}
+const bothWays = icon(0,L,0,R);
+check(bothWays.includes("L28 0") && bothWays.includes("L-28 0"), "both heads on reciprocal wire");
+const mux = (U & L) | (~U & D);
+const majority = (U & L) | (U & D) | (L & D);
+const examples: [number, string, string][] = [
+  [mux, "MUX", "?:"], [majority, "MAJ", "≥2"], [0x9121, "LUT", "ƒ"],
+];
+for (const [gate, value, label] of [
+  ["AND", U & L, "∧"], ["OR", U | L, "∨"], ["XOR", U ^ L, "⊕"],
+  ["NAND", ~(U & L) & 65535, "⊼"], ["NOR", ~(U | L) & 65535, "⊽"],
+  ["XNOR", ~(U ^ L) & 65535, "⊙"],
+] as const) {
+  known.set(value, {gate, mask:9});
+  examples.push([value, gate, label]);
+}
+for (const [value, name, symbol] of examples) {
+  for (const tables of [[0,value,0,0], [0,value,0,value], [0,value,U,0]]) {
+    const image = icon(...tables);
+    check(image.includes(">"+symbol+"</text>"), "symbol for " + name);
+    check(image.includes(">"+name+"</text>") === (tables.filter(Boolean).length === 1),
+      "show gate name for a single result, retain independent labels for conflicting outputs");
+    check(glyph(tables, known).description.includes(name), "tooltip for " + name);
+  }
+}
+for (let d = 0; d < 4; d++) {
+  const tables = [0,0,0,0];
+  tables[d] = U & L;
+  const svg = icon(...tables);
+  const paths = [...svg.matchAll(/<g transform="rotate\((\d+)\)"><path d="([^"]+)" stroke="#000"/g)];
+  const arrows = new Map(paths.map(([,angle,path]) => [Number(angle)/90, path]));
+  for (let edge = 0; edge < 4; edge++) {
+    const stroke = arrows.get(edge) ?? "";
+    check(stroke.includes("-37V-18") === (edge === 0 || edge === 3), "arrows on referenced inputs");
+    check(stroke.includes("M0 -16V-33") === (edge === d), "single centred output arrow");
+  }
+}
+const sharedGate = icon(0, U | L, U | L, 0);
+check(sharedGate.match(/>OR<\/text>/g)?.length === 1 &&
+  sharedGate.match(/M0 -16V-33/g)?.length === 4, "one OR with two outlined output arrows");
+check(icon(0x9121,0x1234,0,0x9121).includes("ƒ₂"), "distinct custom functions");
+
+// Repeated functions must keep a separate label at every destination.
+const nor = ~(U | L) & 65535, nand = ~(U & L) & 65535;
+const positions = [[0,-25],[25,0],[0,25],[-25,0]];
+for (const [src, input] of [U,R,D,L].entries()) {
+  known.set(65535 ^ input, {gate:"NOT", mask:1 << src});
+  for (const [dst, [x,y]] of positions.entries()) {
+    for (const invert of [false, true]) {
+      const mixed = [0,0,0,0];
+      mixed[dst] = invert ? 65535 ^ input : input;
+      mixed[(dst + 1) % 4] = nor;
+      const svg = icon(...mixed);
+      check(svg.includes(`translate(${x} ${y}) rotate(${90*dst})`), "arrow inside its output area");
+      const shape = ["A5.5 5.5", "M10 3 H6", "M0 10 V-9", "M-10 3 H-6"][(src - dst + 4) % 4];
+      check(svg.includes(shape) && svg.includes("<circle") === invert, "local turn and inversion");
+      check(svg.match(/#84d3ff/g)?.length === 1 && svg.includes(">⊽<"), "input pins only on gate");
+      const hovered = decodeURIComponent(glyph(mixed, known, dst).image);
+      check(!hovered.includes("#84d3ff"), "no duplicate pins on wire hover");
+    }
+  }
+}
+for (let pattern = 0; pattern < 16; pattern++) {
+  const values = positions.map((_, d) => pattern & (1 << d) ? nor : nand);
+  const image = icon(...values);
+  const labels = [...image.matchAll(/<text x="(-?\d+)" y="(-?\d+)"[^>]*>([^<]+)<\/text>/g)];
+  check(labels.length === 4, "four independent gate labels");
+  positions.forEach(([x,y], d) => {
+    check(labels.some(([,u,v,name]) => +u === x && +v === y && name === (values[d] === nor ? "⊽" : "⊼")),
+      "gate at output " + d);
+  });
+}
+
+// Right NOR and bottom NAND share only the upper input.
+const other = ~(U & R) & 65535;
+known.set(other, {gate:"NAND", mask:3});
+const shared = [0,nor,other,0];
+const right = decodeURIComponent(glyph(shared, known, outputAt(25,0)).image);
+const down = decodeURIComponent(glyph(shared, known, outputAt(0,25)).image);
+check(right.includes("M-24 -45h48 M-45 -24v48") && !right.includes("M45 -24v48"), "right uses up and left");
+check(down.includes("M-24 -45h48 M45 -24v48") && !down.includes("M-45 -24v48"), "bottom uses up and right");
+check(right.includes("M0 -19V-11") && right.includes("M-19 0H-11") && !right.includes("M19 0H11"), "inward arrows on upper and left inputs");
+check(down.includes("M0 -19V-11") && down.includes("M19 0H11") && !down.includes("M-19 0H-11"), "inward arrows on upper and right inputs");
+check(outputAt(0,0) === -1 && outputAt(0,-25) === 0 && outputAt(-25,0) === 3, "output hit areas");
+
+const diagram = (tables: number[], focus = -1) => glyph(tables, known, focus, true).diagram ?? "";
+const api = await loadLut();
+const xnor = ~(U ^ L) & 65535;
+const rules = fromLut(api.composeLut({up:0,right:xnor,down:0,left:0}), api);
+check(rules[1].gate === "XNOR" && rules[1].mask === 9, "classify imported XNOR");
+check(update(rules, {type:"gate",bit:1,gate:"LUT"})[1].mask === xnor, "XNOR truth table");
+for (let bit = 0; bit < 4; bit++) {
+  const blank = fromLut(0n, api);
+  const opposite = 1 << (bit ^ 2);
+  for (const gate of ["BUF","NOT","OR","AND","XNOR"] as const) {
+    const next = update(blank, {type:"gate", bit, gate});
+    check(next[bit].mask === opposite, "default to the opposite input");
+  }
+  const custom = update(blank, {type:"lut", bit, value:U ^ L});
+  const selected = update(custom, {type:"gate", bit, gate:"OR"});
+  check(selected[bit].mask === 9, "retain LUT input dependencies");
+  const single = update(selected, {type:"gate", bit, gate:"BUF"});
+  check(single[bit].mask === ([8,8,1,1][bit]), "prefer straight or turn to return");
+}
+for (let targets = 1; targets <= 15; targets++) {
+  for (const output of [false, true]) for (const reciprocal of [false, true]) {
+    if (!output && ((targets & 1) || reciprocal)) continue;
+    const offsets = inputOffsets(targets, output, reciprocal);
+    const used = offsets.filter((_, i) => targets & (1 << i));
+    if (output) used.push(0);
+    if (used.length === 1) check(used[0] === 0, "single arrow centred");
+    used.sort((a,b) => a-b);
+    check(used.every((x,i) => !i || x - used[i-1] >= 12), "clear arrow spacing");
+    if (targets & 8) check(used[0] === offsets[3], "left turn leftmost");
+    if (targets & 2) check(used.at(-1) === offsets[1], "right turn rightmost");
+    if (reciprocal && (targets & 4)) check(offsets[2] > 0, "separate reciprocal lanes");
+  }
+}
+const branches = (svg: string) => [...svg.matchAll(/data-input="(\d)" data-target="(\d)"/g)]
+  .map(([,src,dst]) => src + dst).sort().join();
+check(branches(diagram(shared)) === "01,02,12,31", "shared upper input branches to both gates");
+check(branches(diagram(shared, 1)) === branches(diagram(shared, 2)), "focus preserves circuit");
+check(diagram(shared).includes(">NOR<") && diagram(shared).includes(">NAND<"), "detailed gate names");
+const direct = diagram([0,L,U,0]);
+check(!direct.includes("<text") && !direct.includes("<rect") && branches(direct) === "02,31",
+  "direct routes without buffer labels");
+check(!diagram([0,0,0,0]) && !branches(diagram([65535,0,0,0])), "no inputs for constants");
+for (let mask = 1; mask <= 15; mask++) {
+  const parity = [U,R,D,L].reduce((bits, src, i) => mask & (1 << i) ? bits ^ src : bits, 0);
+  const svg = diagram(Array(4).fill(parity));
+  const expected: string[] = [];
+  for (let src = 0; src < 4; src++) {
+    if (mask & (1 << src)) for (let dst = 0; dst < 4; dst++) expected.push(String(src) + dst);
+  }
+  check(branches(svg) === expected.join(), "exact LUT dependencies for mask " + mask);
+  check(svg.match(/data-output=/g)?.length === 4, "one arrow per active output");
+}
+
+const circuit = await createCircuit(5, 3);
+const pixels = new Uint32Array(15);
+const bytes = new Uint8Array(pixels.buffer);
+const color = (i: number) => bytes.slice(4*i, 4*i + 4).join();
+circuit.setInput("left", 1, true);
+circuit.setInput("right", 3, true);
+circuit.setLut(5, 3, 0xffffffffffffffffn);
+check(overviewPixels(circuit, pixels) && color(0) === "8,8,8,255" && color(14) === "122,122,122,255", "ghost cells and inactive LUT");
+check(!overviewPixels(circuit, pixels), "unchanged frame");
+circuit.step();
+check(overviewPixels(circuit, pixels) && color(14) === "255,160,32,255", "buffer swap");
+const revision = circuit.layoutRevision;
+circuit.setLut(5, 3, 0n);
+circuit.reset();
+check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && color(14) === "8,8,8,255", "clear LUT and reset");
+
+
+check(segmentSize(3.99, 1) === 1 && segmentSize(2, 2) === 4, "physical pixel threshold");
+const rgba = new Uint8Array(segmentAtlas(4).buffer);
+const pixel = (x: number, y: number) => rgba.slice((y*64+x)*4, (y*64+x+1)*4).join();
+check(pixel(0,0) === "17,30,39,255" && pixel(1,1) === "39,28,7,255", "dim input and output");
+check(pixel(0,4) === "82,186,255,255" && pixel(5,1) === "255,165,0,255", "bright input and output");
+for (let size = 4; size <= 48; size++) {
+  const atlas = segmentAtlas(size);
+  // A palette of 256 distinct bitmaps is necessary, but also check every
+  // direction separately so a permutation of two signals cannot pass.
+  const expected = [0,1,2,3,0,1,2,3];
+  const seen = new Set<string>();
+  for (let value = 0; value < 256; value++) {
+    const sample: number[] = [];
+    const start = ((value >> 4) * size * 16 + (value & 15)) * size;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const pos = y * size * 16 + x;
+      if (atlas[start + pos] !== atlas[pos]) sample.push(y * size + x);
+    }
+    seen.add(sample.join());
+    if (!value || value & (value - 1)) continue;
+    const bit = Math.log2(value);
+    check(sample.length > 0, "missing bit " + bit + " at size " + size);
+    if (size === 4) {
+      const active = [[5], [6], [10], [9], [0,1,2], [3,7,11], [13,14,15], [4,8,12]];
+      check(sample.join() === active[bit].join(), "4px mask " + bit);
+    }
+    const middle = (size - 1) / 2;
+    for (const index of sample) {
+      const x = index % size - middle, y = Math.floor(index / size) - middle;
+      check([-y,x,y,-x][expected[bit]] === Math.max(Math.abs(x),Math.abs(y)), "direction " + bit);
+    }
+  }
+  check(seen.size === 256, "8 signals distinguishable at " + size);
+}
