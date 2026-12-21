@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {Worker, isMainThread, parentPort, workerData} from "node:worker_threads";
+import {createCircuit} from "./circuit.ts";
+import {simulate} from "./event-frame.ts";
+
+// Run the production worker and Wasm modules. Node supplies the file fetch
+// and the message delivery API. ArrayBuffers really change ownership.
+if (!isMainThread) {
+  globalThis.self={postMessage(data,{transfer}) { parentPort.postMessage(data,transfer); }};
+  globalThis.fetch=async url=>new Response(await readFile(url),{headers:{"Content-Type":"application/wasm"}});
+  await import(workerData);
+  parentPort.on("message",data=>self.onmessage({data}));
+} else {
+  globalThis.location=new URL("./public/index.html",import.meta.url);
+  globalThis.Worker=class extends Worker {
+    constructor(url) {
+      super(new URL(import.meta.url),{workerData:url.href});
+      this.on("message",data=>this.onmessage({data}));
+      this.on("error",error=>this.onerror({message:error.message,preventDefault(){}}));
+    }
+  };
+  const Rust=class { constructor() { throw new Error("Expected a background engine"); } };
+  for (const dense of [false,true]) {
+    const width=1026,height=257;
+    const expected=await createCircuit(width,height);
+    const actual=await createCircuit(width,height,Rust);
+    const luts=new BigUint64Array(width*height);
+    for (let j=0;j<height;j+=dense?1:31) {
+      for (let i=j*width;i<(j+1)*width;i+=dense?2:64) {
+        luts[i]=0x00ff00ff00ff00ffn;
+        luts[i+1]=0x00000000ffffffffn;
+      }
+    }
+    for (const i of [3,width-1,width*height-2,width*height-1]) luts[i]=0xfedcba9876543210n;
+    const borders=[["up",4],["down",width-1],["left",1],["right",height]];
+    const readers=board=>[...borders.map(([s,i])=>board.outputReader(s,i)),
+      board.cellReaders(1,1,"down").output, board.cellReaders(width,height,"up").input];
+    const a=readers(actual), b=readers(expected);
+    let sampled=0;
+    function observe() {
+      sampled++;
+      expected.step();
+      assert.deepEqual(a.map(f=>f()),b.map(f=>f()),"observations at tick "+sampled);
+    }
+    function drive(word) {
+      for (const board of [actual,expected])
+        borders.forEach(([s,n],i)=>board.setInput(s,n,!!(word & 1<<i)));
+    }
+    try {
+      for (const board of [actual,expected]) board.loadFrom({copyTo(target){target.set(new Uint8Array(luts.buffer));}});
+      assert.equal(await actual.stepFrame(0,1),0);
+      await assert.rejects(actual.stepFrame(-1,1),RangeError);
+      drive(5);
+      const pending=actual.stepFrame(17,1000,observe);
+      actual.setInput("down",width-1,true);
+      assert.equal(actual.inputReader("down",width-1)(),0);
+      const done=await pending;
+      assert.equal(done,sampled);
+      assert.equal(done,dense ? 1 : 17);
+      expected.setInput("down",width-1,true);
+      assert.equal(actual.inputReader("down",width-1)(),1);
+      assert.deepEqual(actual.states,expected.states);
+      assert.equal(actual.changes===undefined,dense);
+      for (const value of [1,2,4,8,15,0]) {
+        drive(value);
+        const before=sampled;
+        const count=await actual.stepFrame(13,1000,observe);
+        assert.equal(count,sampled-before);
+        assert.deepEqual(actual.states,expected.states);
+      }
+      // Unobserved batches can coalesce intermediate transitions.
+      const n=await actual.stepFrame(11,1000);
+      expected.stepN(n);
+      assert.equal(n,11);
+      assert.deepEqual(actual.states,expected.states);
+      const interrupted=actual.stepFrame(8,1000,observe);
+      actual.setLut(2,2,0x4444444444444444n);
+      expected.setLut(2,2,0x4444444444444444n);
+      assert.equal(await interrupted,0);
+      assert.equal(actual.eventMode,false);
+      assert.equal(await actual.stepFrame(1,1,observe),1);
+      assert.deepEqual(actual.states,expected.states,"live edit preserves the last completed frame");
+      actual.reset();
+      const stale=actual.stepFrame(6,1000,observe);
+      actual.reset();
+      assert.equal(await stale,0);
+      assert.equal(actual.states.some(Boolean),false);
+      assert.equal(actual.eventMode,true);
+      const canceled=actual.stepFrame(6,1000);
+      actual.selectWat();
+      assert.equal(await canceled,0);
+      assert.equal(actual.eventMode,false);
+    } finally {
+      actual.dispose();
+      expected.dispose();
+    }
+  }
+
+  // Rows on either side of every WAT chunk must use the same old state.
+  const w=1031,h=1026;
+  const board=await createCircuit(w,h), reference=await createCircuit(w,h);
+  const input=new BigUint64Array(w*h);
+  for (let i=0;i<input.length;i++) input[i]=i%5 ? 0xfedcba9876543210n : 0x55aa3333f0f00f0fn;
+  for (const b of [board,reference]) {
+    b.loadFrom({copyTo(target){target.set(new Uint8Array(input.buffer));}});
+    b.setInput("down",w,true);
+  }
+  for (let t=0;t<8;t++) {
+    const pending=board.stepFrame(1,1);
+    board.setInput("right",h,!(t%2));
+    reference.step();
+    reference.setInput("right",h,!(t%2));
+    assert.equal(await pending,1);
+    assert.deepEqual(board.states,reference.states);
+  }
+  const obsolete=board.stepFrame(1,1);
+  board.reset();
+  assert.equal(await obsolete,0);
+  assert.equal(board.states.some(Boolean),false);
+  board.dispose();
+  reference.dispose();
+
+  // Quiet ticks and a final dense update in one batch retain their order.
+  const parts=[Uint32Array.of(1),new Uint32Array(),Uint32Array.of(0),undefined];
+  const frame=simulate({stepN(){},takeChanges:()=>parts.shift(),snapshot:()=>Uint8Array.of(4)},
+    {observe:true,inputs:[],limit:32,budget:1000});
+  assert.deepEqual([...frame.ends],[1,1,2,2]);
+  assert.deepEqual([...frame.changes],[1,0]);
+  assert.deepEqual([...frame.snapshot],[4]);
+  let failed=0;
+  globalThis.Worker=class { constructor() { throw new Error("blocked"); } };
+  const fallback=await createCircuit(5,1,Rust,()=>failed++);
+  fallback.setLut(1,1,0x2222222200000000n);
+  fallback.setInput("left",1,true);
+  assert.equal(await fallback.stepFrame(4,4),1);
+  assert.equal(failed,1);
+  assert.equal(fallback.eventMode,false);
+  assert.equal(fallback.getState(1,1),2);
+  fallback.dispose();
+}

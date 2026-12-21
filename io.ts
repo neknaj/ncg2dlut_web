@@ -28,6 +28,9 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
   const error=get("error"), container=get("monitor");
   const lookup=new Map(ports.map(p=>[p.side[0].toUpperCase()+p.index,p]));
   const active:Active[]=[];
+  // A pending tick may be retried after a live LUT edit. Advance each
+  // device's transmitter once and sample only units still connected.
+  const prepared=new Set<Unit>();
   let editing:Active|undefined, disposed=false;
   let api:Awaited<ReturnType<typeof loadDecoder>>;
   const timing=setupTiming(changed,()=>{if (!disposed) reschedule();});
@@ -152,6 +155,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
   function remove(item:Active) {
     const i=active.indexOf(item);
     if (i<0) return;
+    prepared.delete(item.unit);
     item.unit.free();
     item.section.remove();
     active.splice(i,1);
@@ -177,7 +181,10 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     pins.className="io-pins";
     pins.textContent=device.summary;
     const view=section.appendChild(document.createElement("div"));
-    if (previous) previous.unit.free();
+    if (previous) {
+      prepared.delete(previous.unit);
+      previous.unit.free();
+    }
     const item:Active={device,unit:start(device,view),section,view,period:0,speed};
     settings.onclick=()=>configure(item);
     off.onclick=()=>remove(item);
@@ -276,6 +283,16 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     },
     // All devices see the same instant, regardless of their order in the UI.
     get connected() { return active.length > 0; },
+    prepareTick() {
+      for (const {unit} of active) if (!prepared.has(unit)) {
+        unit.drive?.();
+        prepared.add(unit);
+      }
+    },
+    sampleTick() {
+      for (const {unit} of active) if (prepared.has(unit)) unit.sample();
+      prepared.clear();
+    },
     step(){
       for (let i=0;i<active.length;i++) active[i].unit.drive?.();
       circuit.step();
@@ -283,6 +300,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     },
     draw,
     reset(){
+      prepared.clear();
       for (const item of active) {
         item.unit.free();
         item.unit=start(item.device,item.view);
@@ -293,6 +311,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     intercept:editor.intercept,
     dispose(){
       disposed=true;
+      prepared.clear();
       editor.dispose();
       for (const item of active) item.unit.free();
       active.length=0;

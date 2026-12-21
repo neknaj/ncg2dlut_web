@@ -1,28 +1,13 @@
 import { loadRuntime } from "@neknaj/ncg2dlut-wat";
 import { chunkSize, headerSize as header, readImage, writeImage, type FileJob, type FileMessage, type FileResult } from "./file-image.ts";
+import {eventSession, yieldTask} from "./background.ts";
+import type {EventFactory, Events, Frame} from "./event-frame.ts";
+export {loadEvents} from "./event-frame.ts";
 
 export type Side = "up" | "right" | "down" | "left";
 
 export function packInputs(up: number, right: number, down: number, left: number) {
   return ((up & 4) >> 2) | ((right & 8) >> 2) | ((down & 1) << 2) | ((left & 2) << 2);
-}
-
-interface Events {
-  setInput(side: number, index: number, high: boolean): void;
-  stepN(count: number): void;
-  getState(x: number, y: number): number;
-  snapshot(): Uint8Array;
-  takeChanges?(): Uint32Array | undefined;
-  free(): void;
-}
-type EventFactory = new (w: number, h: number, luts: BigUint64Array) => Events;
-
-// Fetch the Rust artifact only for boards using the event runtime.
-export async function loadEvents(large = false): Promise<EventFactory> {
-  const url = new URL(large ? "./rs-large/events.js" : "./rs/events.js", location.href);
-  const module = await import(/* @vite-ignore */ url.href);
-  await module.default();
-  return module.EventCircuit;
 }
 
 function checkIndex(value: number, limit: number) {
@@ -52,9 +37,19 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   let current = new Uint8Array(memory.buffer, fileSize, size);
   let next = new Uint8Array(memory.buffer, fileSize + size, size);
   let events: Events | undefined;
+  let remote: ReturnType<typeof eventSession> | undefined;
+  type Pending = [Side,number,boolean][];
+  let pending: Pending | undefined;
   let compile = !!Engine, dirty = false, initial = true;
   let lastCell = -1, lastValue = 0;
   let observation = 0;
+
+  function apply(changes: Uint32Array, from=0, to=changes.length) {
+    for (let k=from; k<to; k++) {
+      const change=changes[k], i=change>>>4;
+      current[i + 2 * Math.floor(i / width) + width + 3] = change & 15;
+    }
+  }
 
   // Only overview rendering and live edits need a complete padded frame.
   function materialize() {
@@ -65,10 +60,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         stateRevision++;
         changedCells = changes;
       }
-      for (const change of changes) {
-        const i = change >>> 4;
-        current[i + 2 * Math.floor(i / width) + width + 3] = change & 15;
-      }
+      apply(changes);
       dirty = false;
       return;
     }
@@ -123,11 +115,15 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       throw new Error("The Rust adapter requires little-endian typed arrays");
     events = new Engine(width, height, tables);
     compile = false;
+    replayInputs(events);
+  }
+
+  function replayInputs(engine: Pick<Events,"setInput">) {
     for (const side of ["up", "right", "down", "left"] as const) {
       const count = side === "up" || side === "down" ? width : height;
       for (let i = 1; i <= count; i++) {
         const {pos, delta, inward, out} = port(side, i);
-        if (current[pos + delta] & inward) events.setInput(out, i, true);
+        if (current[pos + delta] & inward) engine.setInput(out, i, true);
       }
     }
   }
@@ -161,6 +157,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   }
 
   function advance(ticks: number) {
+    if (pending) throw new Error("A tick is already in progress");
+    if (remote) useWat();
     initial = false;
     if (compile) {
       try { startEvents(); }
@@ -191,11 +189,138 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     }
   }
 
+  function setInput(side: Side, index: number, high: boolean) {
+    const {pos, delta, inward, out}=port(side,index);
+    // Never change an input in the middle of a row sweep or a batch.
+    if (pending) { pending.push([side,index,high]); return; }
+    if (!!current[pos + delta] === high) return;
+    events?.setInput(out,index,high);
+    remote?.setInput(out,index,high);
+    current[pos + delta] = next[pos + delta] = high ? inward : 0;
+  }
+
+  function finishBatch() {
+    const queue=pending;
+    pending=undefined;
+    if (queue) for (const [side,index,high] of queue) setInput(side,index,high);
+  }
+
   function useWat() {
+    remote?.dispose();
+    remote=undefined;
     materialize();
     events?.free();
     events = undefined;
     compile = false;
+    finishBatch();
+  }
+
+  // A sub-grid has the same stride as the board. Shift the state pointers
+  // to use the adjacent rows as ghosts and swap only after the final row.
+  async function sweep(batch:Pending) {
+    const rows=Math.max(1,Math.floor(262144/width));
+    let start=performance.now();
+    for (let y=0;y<height;y+=rows) {
+      runtime.next(width,Math.min(height-y,rows),header+y*width*8,
+        current.byteOffset+y*stride,next.byteOffset+y*stride);
+      if (y+rows<height && performance.now()-start>=3) {
+        await yieldTask();
+        if (pending!==batch) return false;
+        start=performance.now();
+      }
+    }
+    return true;
+  }
+
+  // Stage a large snapshot in the spare buffer, keeping the last complete
+  // tick available to the editor while rows are copied.
+  async function stage(snapshot:Uint8Array, batch:Pending) {
+    let start=performance.now();
+    for (let y=0;y<height;y++) {
+      next.set(snapshot.subarray(y*width,(y+1)*width),(y+1)*stride+1);
+      if ((y&63)===63 && performance.now()-start>=3) {
+        await yieldTask();
+        if (pending!==batch) return;
+        start=performance.now();
+      }
+    }
+  }
+
+  function swap() {
+    [current,next]=[next,current];
+    changedCells=undefined;
+    stateRevision++;
+    initial=false;
+  }
+
+  function replay(frame:Frame, sample?:()=>void) {
+    const {changes,ends,snapshot}=frame;
+    if (ends) {
+      let from=0;
+      for (let i=0;i<ends.length;i++) {
+        apply(changes,from,ends[i]);
+        from=ends[i];
+        if (snapshot && i===ends.length-1) swap();
+        sample!();
+      }
+    } else if (snapshot) swap();
+    else apply(changes);
+    if (!snapshot && changes.length) {
+      changedCells=changes;
+      stateRevision++;
+    }
+    initial=false;
+    return frame.ticks;
+  }
+
+  async function stepFrame(limit:number,budget:number,sample?:()=>void) {
+    if (!Number.isSafeInteger(limit) || limit<0 || limit>65535) throw new RangeError("Invalid frame limit");
+    if (!limit) return 0;
+    if (pending) throw new Error("A tick is already in progress");
+    lifetime.signal.throwIfAborted();
+    const batch:Pending=[];
+    pending=batch;
+    try {
+      if (compile || remote) {
+        let frame:Frame | undefined;
+        try {
+          if (!remote) {
+            remote=eventSession(width,height,bytes);
+            compile=false;
+            replayInputs(remote);
+          }
+          frame=await remote.run(limit,budget,!!sample);
+        } catch (error) {
+          if (pending!==batch) return 0;
+          remote?.dispose();
+          remote=undefined;
+          compile=false;
+          Engine=undefined;
+          if (!onCompileError) throw error;
+          onCompileError(error);
+        }
+        if (frame) {
+          if (pending!==batch) return 0;
+          if (frame.snapshot) await stage(frame.snapshot,batch);
+          return pending===batch ? replay(frame,sample) : 0;
+        }
+      } else if (events) {
+        // A circuit previously stepped synchronously already has a local
+        // engine. Preserve its live state until reset.
+        events.stepN(1);
+        dirty=true;
+        observation++;
+        lastCell=-1;
+        sample?.();
+        return 1;
+      }
+      if (!await sweep(batch) || pending!==batch) return 0;
+      swap();
+      sample?.();
+      return 1;
+    } finally {
+      if (pending===batch) finishBatch();
+    }
   }
 
   function reindex() {
@@ -287,13 +412,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     // Changes from the immediately preceding state revision, when available.
     get changes(): Readonly<Uint32Array> | undefined { materialize(); return changedCells; },
     get states(): Readonly<Uint8Array> { materialize(); return current; },
-    get eventMode() { return compile || !!events; },
+    get eventMode() { return compile || !!events || !!remote; },
     selectWat() {
       useWat();
       Engine = undefined;
     },
     selectEvents(factory: EventFactory) {
-      if (events || compile) return true;
+      if (events || compile || remote) return true;
       Engine = factory;
       // New and reset circuits are LOW by construction. Only a live WAT
       // switch needs to inspect the interior. Held inputs are replayed later.
@@ -306,10 +431,18 @@ export async function createCircuit(width: number, height: number, Engine?: Even
           for (; i < end; i++) if (current[i]) return false;
         }
       }
+      finishBatch();
       compile = true;
       return true;
     },
-    dispose() { lifetime.abort(); events?.free(); events = undefined; },
+    dispose() {
+      lifetime.abort();
+      pending=undefined;
+      remote?.dispose();
+      remote=undefined;
+      events?.free();
+      events=undefined;
+    },
     get occupied(): Readonly<Uint8Array> { return occupied; },
     getLut(x: number, y: number) {
       return luts.getBigUint64(offset(x, y), true);
@@ -320,11 +453,12 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       }
       const pos = offset(x, y);
       if (luts.getBigUint64(pos,true) === lut) return;
-      if (events) {
+      if (events || remote) {
         // The event compiler assumes initial LOW. Continue arbitrary edited
         // states in the dense runtime until reset instead of losing pulses.
         useWat();
-      }
+        if (initial) compile=!!Engine;
+      } else if (pending) finishBatch();
       luts.setBigUint64(pos, lut, true);
       const active = Number(lut !== 0n);
       occupied[pos / 8] = active;
@@ -337,12 +471,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       const i = cell(x, y);
       return packInputs(read(i - stride), read(i + 1), read(i + stride), read(i - 1));
     },
-    setInput(side: Side, index: number, high: boolean) {
-      const { pos, delta, inward, out } = port(side, index);
-      events?.setInput(out, index, high);
-      // Keep held inputs identical across buffer swaps.
-      current[pos + delta] = next[pos + delta] = high ? inward : 0;
-    },
+    setInput,
+    stepFrame,
     getOutput(side: Side, index: number) {
       const { pos, out } = port(side, index);
       return (read(pos) & out) !== 0;
@@ -350,6 +480,10 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     outputReader(side: Side, index: number) {
       const {pos, out} = port(side, index);
       return bitReader(pos, out);
+    },
+    inputReader(side: Side, index: number) {
+      const {pos, delta, inward} = port(side,index);
+      return bitReader(pos+delta,inward);
     },
     cellReaders(x: number, y: number, side: Side) {
       const {pos, delta, inward, out} = pin(x, y, side);
@@ -361,6 +495,9 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       if (ticks) advance(ticks);
     },
     reset() {
+      pending=undefined;
+      remote?.dispose();
+      remote=undefined;
       initial = true;
       changedCells = undefined;
       stateRevision++;

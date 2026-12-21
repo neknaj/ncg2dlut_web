@@ -199,9 +199,23 @@ async function start(width: number, height: number,
   const step = document.querySelector<HTMLButtonElement>("#step")!;
   const tick = document.querySelector<HTMLOutputElement>("#tick")!;
   const showTick = readout(tick, "#eee", true);
+  let progressTimer: number | undefined;
+  function progress(waiting: boolean) {
+    if (waiting) {
+      if (progressTimer !== undefined) return;
+      step.setAttribute("aria-busy","true");
+      progressTimer=window.setTimeout(()=>{step.textContent="計算中";},120);
+    } else if (progressTimer !== undefined) {
+      clearTimeout(progressTimer);
+      progressTimer=undefined;
+      step.removeAttribute("aria-busy");
+      if (step.textContent!=="step") step.textContent="step";
+    }
+  }
   const cells = new Cells();
   const ports: Port[] = [];
   let ticks = 0;
+  let stepping = false, simulation = 0, inputChanged = false;
   let timer: number | undefined;
   let frame: number | undefined;
 
@@ -218,7 +232,8 @@ async function start(width: number, height: number,
         : portConnections(circuit,side,index).input)) return;
     this.high = !this.high;
     circuit.setInput(side, index, this.high);
-    render();
+    if (stepping) inputChanged = true;
+    render(!stepping);
     if (!running && button) warnPort(button);
   }
   function addPort(side: Side, index: number) {
@@ -338,6 +353,7 @@ async function start(width: number, height: number,
   }
 
   function advance() {
+    if (large) { void advanceFrame(1,0,true); return; }
     io.step();
     ticks++;
     render();
@@ -352,6 +368,48 @@ async function start(width: number, height: number,
       waves.record(++ticks, false);
     }
   }
+  // One request at a time. A slow worker never builds a backlog of frames.
+  // An attached device can drive the next tick from the preceding output.
+  async function advanceFrame(limit:number,budget:number,manual=false) {
+    if (stepping || limit<1) return;
+    stepping=true;
+    if (manual) step.disabled=true;
+    if (manual || !ticks) progress(true);
+    const id=simulation, before=ticks, start=performance.now();
+    try {
+      do {
+        const devices=io.connected;
+        if (devices) io.prepareTick();
+        const sample=devices || waves.recording ? () => {
+          if (devices) io.sampleTick();
+          waves.record(++ticks,false);
+        } : undefined;
+        const count=await circuit.stepFrame(devices ? 1 : Math.min(limit,waves.batchLimit), budget, sample);
+        if (id!==simulation) return;
+        if (!count) break;
+        if (!sample) {
+          ticks+=count;
+          waves.record(ticks,false);
+        }
+        if (!manual) io.timing.consume(count);
+        limit-=count;
+      } while (limit>0 && running && performance.now()-start<budget);
+      if (ticks!==before || inputChanged) render(inputChanged);
+      inputChanged=false;
+    } catch (error) {
+      if (id===simulation) {
+        running=false;
+        stop();
+        fail(error);
+      }
+    } finally {
+      if (id===simulation) {
+        progress(false);
+        stepping=false;
+        if (!running) step.disabled=false;
+      }
+    }
+  }
   function stop() {
     if (pending) { render(false); pending = false; }
     if (!running) showTick("tick " + ticks, true);
@@ -360,7 +418,8 @@ async function start(width: number, height: number,
     window.clearInterval(timer);
     timer = undefined;
     play.textContent = "run";
-    step.disabled = false;
+    step.disabled = stepping;
+    if (!running && stepping) progress(true);
   }
 
   function run() {
@@ -376,6 +435,11 @@ async function start(width: number, height: number,
         const due = io.limit();
         const budget = speed === 0 && due === undefined ? 4 : 8;
         const limit = Math.min(due ?? Infinity, -speed || (circuit.eventMode || due !== undefined ? 65535 : 256));
+        if (large) {
+          if (!stepping) void advanceFrame(limit,budget);
+          frame=requestAnimationFrame(batch);
+          return;
+        }
         const before = ticks;
         // A hidden analyzer or I/O panel can still observe every tick.
         const direct = circuit.eventMode && !io.connected && !waves.recording;
@@ -393,6 +457,7 @@ async function start(width: number, height: number,
     } else {
       timer = window.setInterval(() => {
         if (io.limit()===0) return;
+        if (large) { if (!stepping) void advanceFrame(1,0); return; }
         io.step();
         io.timing.consume(1);
         waves.record(++ticks, false);
@@ -405,7 +470,17 @@ async function start(width: number, height: number,
     step.disabled = true;
   }
 
-  dispose = () => { request++; hideWarning(); stop(); io.dispose(); cells.dispose(); waves.dispose(); circuit.dispose(); };
+  dispose = () => {
+    request++;
+    simulation++;
+    hideWarning();
+    stop();
+    progress(false);
+    io.dispose();
+    cells.dispose();
+    waves.dispose();
+    circuit.dispose();
+  };
   const whole = {x:0, y:0, w:width, h:height};
   function snapshot(area = whole): Design {
     const {x, y, w, h} = area;
@@ -550,6 +625,11 @@ async function start(width: number, height: number,
   };
   function reset() {
     hideWarning();
+    progress(false);
+    simulation++;
+    stepping=false;
+    inputChanged=false;
+    step.disabled=running;
     circuit.reset();
     for (const port of ports) port.high = false;
     io.reset();

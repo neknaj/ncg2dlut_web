@@ -1,0 +1,55 @@
+import type {Command,Frame,Reply} from "./event-frame.ts";
+
+// Only one batch can be outstanding. All later input changes belong to
+// the next batch. Closing a session also rejects an outstanding LUT copy.
+export function eventSession(width:number,height:number,luts:Uint8Array) {
+  const worker=new Worker(new URL("./event-worker.ts",import.meta.url), {type:"module"});
+  let init:Command["init"]={width,height,base:new URL(".",location.href).href};
+  let inputs:Command["inputs"]=[];
+  let rejectPending:((reason:Error)=>void) | undefined;
+  return {
+    setInput(side:number,index:number,high:boolean) { inputs.push([side,index,high]); },
+    run(limit:number,budget:number,observe:boolean) {
+      return new Promise<Frame>((resolve,reject)=>{
+        rejectPending=reject;
+        worker.onerror=e=>{e.preventDefault(); reject(new Error(e.message));};
+        worker.onmessageerror=()=>reject(new Error("実行結果の転送に失敗しました。"));
+        worker.onmessage=({data}:MessageEvent<Reply>)=>{
+          if ("error" in data) return reject(new Error(data.error));
+          if ("chunk" in data) {
+            try {
+              const {chunk,offset}=data;
+              chunk.set(luts.subarray(offset,offset+chunk.length));
+              worker.postMessage(chunk,[chunk.buffer]);
+            } catch (error) { reject(error); }
+            return;
+          }
+          rejectPending=undefined;
+          resolve(data);
+        };
+        worker.postMessage({init,inputs,limit,budget,observe} satisfies Command);
+        init=undefined;
+        inputs=[];
+      });
+    },
+    dispose() {
+      worker.terminate();
+      rejectPending?.(new DOMException("Circuit replaced","AbortError"));
+      rejectPending=undefined;
+    }
+  };
+}
+
+// Resume as an ordinary task. Repeated high-priority continuations can
+// starve timers and input for the duration of an entire large frame.
+export function yieldTask() {
+  return new Promise<void>(resolve=>{
+    const {port1,port2}=new MessageChannel();
+    port1.onmessage=()=>{
+      port1.close();
+      port2.close();
+      resolve();
+    };
+    port2.postMessage(0);
+  });
+}

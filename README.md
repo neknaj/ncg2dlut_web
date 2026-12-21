@@ -17,6 +17,10 @@ Node.js 24 を使用し、このリポジトリ、ncg2dlut_wat、ncg2dlut_rs、n
 
 左上の「実行」で方式を選ぶ。tick 左のバッジは現在の実行方式を RS（Rust）または WAT で示す。WAT を選ぶと URL に `?runtime=wat` を付ける。従来の `?runtime=events` も使用できる。Rust 版の読み込み・初期化に失敗した場合は WAT 版で実行する。
 
+1,048,576 セルを超える回路では、Rust 版は Web Worker で計算し、WAT 版は盤面を行単位で分割して計算する。どちらも、1 tick 分の計算が完了してから全セルの状態を一斉に更新する。ロジアナは各 tick を記録し、表示範囲の波形を描画する。I/O 機器を接続した場合は、各 tick の前に入力を設定し、更新後に出力を読み取る。
+
+「stop」を押すと、実行中の計算が完了した時点で停止する。停止時や「step」の操作時に時間がかかる場合は「計算中」と表示する。「reset」を押すと、計算中の結果を破棄して tick 0 に戻る。
+
 Wasm のビルドには Rust 1.99.1、wasm32-unknown-unknown ターゲット、wasm-bindgen-cli 0.2.129 を使用する。`npm run dev`、`npm run test:local`、`npm run build` は VCS と波形デコーダーの Wasm を自動生成する。デコーダー単体のテストには `npm run decoder:test` を使う。公開済みの WAT 0.2.0 には必要な API がない。Pages ではワークフローで指定した WAT、Rust、VCS のコミットをビルドする。
 
 ## 操作

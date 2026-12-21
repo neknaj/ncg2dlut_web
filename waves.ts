@@ -351,7 +351,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const name = names[side] + index;
     const id = side[0].toUpperCase() + index;
     const signals = [
-      { id: "i" + id, label: name + " 入力", input: true, read: () => Number(port.high) },
+      { id: "i" + id, label: name + " 入力", input: true, read: circuit.inputReader(side,index) },
       { id: "o" + id, label: name + " 出力", input: false, read: port.output },
     ];
     boundary.set(port,signals);
@@ -735,6 +735,8 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     },
     unbindPort: cells.onRemove,
     get recording() { return !frozen && active.size > 0; },
+    // Limit replay work per worker reply, including off-screen signals.
+    get batchLimit() { return frozen || !active.size ? 65535 : Math.max(1,Math.floor(65536/active.size)); },
     labels, sharedClock:decoder.sharedClock, setPs2:decoder.setPs2,
     watchedInput(port: Port) {
       const signals = boundary.get(port);
