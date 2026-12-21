@@ -311,6 +311,7 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   const width = 23, height = 16, stride = width + 2;
   const view = {x:3, y:2, cols:17, rows:11}, w = 7, h = 5;
   const source = {width, states:new Uint8Array(stride*(height+2)), occupied:new Uint8Array(width*height),
+    initialLow:false, occupiedSites:undefined as Set<number> | undefined,
     stateRevision:0, layoutRevision:0, changes:undefined as Uint32Array | undefined};
   const output = new Uint32Array(w*h), displayed = new Uint32Array(w*h);
   const paint = reducedPixels(source, view, w, h, output);
@@ -332,6 +333,7 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
     return dirty;
   }
   function change(...updates: [number,number][]) {
+    source.initialLow=false;
     source.stateRevision++;
     source.changes = Uint32Array.from(updates, ([i,value]) => {
       source.states[state(i)] = value;
@@ -365,6 +367,23 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   source.states.fill(0);
   source.changes = undefined;
   source.stateRevision++;
+  verify();
+  source.initialLow=true;
+  source.occupiedSites=new Set([cell(12,8),a,end,cell(-1,0),cell(17,10)]);
+  for (const i of source.occupiedSites) source.occupied[i]=1;
+  source.layoutRevision++;
+  verify();
+  change([end,1]);
+  source.occupiedSites.delete(end);
+  source.occupied[end]=0;
+  source.layoutRevision++;
+  verify(); // A live output survives a LUT edit until the next tick.
+  source.initialLow=true;
+  source.states.fill(0);
+  source.stateRevision++;
+  verify(); // Reset can paint from the layout without reading the state.
+  source.occupiedSites=undefined;
+  source.layoutRevision++;
   verify();
   for (let i=0; i<300; i++) change([a,i%2]); // Reuse the per-pass visitation marks.
   for (let i=0; i<source.states.length; i++) source.states[i] = i%19===0 ? 1 : 0;

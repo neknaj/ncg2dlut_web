@@ -34,6 +34,19 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   let layoutRevision = 0, stateRevision = 0;
   let changedCells: Uint32Array | undefined;
   const occupied = new Uint8Array(memory.buffer, fileSize + 2 * size, width * height);
+  // A sparse layout can be copied or projected without reading every empty
+  // page in Wasm memory. Bound the extra index even on a fully wired board.
+  const siteLimit = 8192;
+  const trackSites = occupied.length > 1048576;
+  let sites = trackSites ? new Set<number>() : undefined;
+  function indexSites(start: number, length: number) {
+    if (!sites) return;
+    const part = occupied.subarray(start,start+length);
+    for (let i=part.indexOf(1); i>=0; i=part.indexOf(1,i+1)) {
+      if (sites.size === siteLimit) { sites = undefined; return; }
+      sites.add(start+i);
+    }
+  }
   let current = new Uint8Array(memory.buffer, fileSize, size);
   let next = new Uint8Array(memory.buffer, fileSize + size, size);
   let events: Events | undefined;
@@ -324,7 +337,9 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   }
 
   function reindex() {
-    runtime.indexLuts(header, occupied.byteOffset, occupied.length);
+    const count = runtime.indexLuts(header, occupied.byteOffset, occupied.length);
+    sites = trackSites && count <= siteLimit ? new Set() : undefined;
+    if (count) indexSites(0,occupied.length);
     layoutRevision++;
   }
 
@@ -332,12 +347,12 @@ export async function createCircuit(width: number, height: number, Engine?: Even
 
   // A resize can span several UI tasks. The old circuit stays live until
   // the new one is complete. Never combine rows from different edits.
-  async function visitRows(first: number, end: number, visit: (y: number) => boolean, signal?: AbortSignal) {
+  async function visitRange(first: number, end: number, visit: (i: number) => boolean, signal?: AbortSignal) {
     const version = layoutRevision;
     let start = performance.now();
-    for (let y=first; y<end; y++) {
-      if (visit(y)) return true;
-      if ((y & 15) === 15 && y+1 < end && performance.now()-start >= 3) {
+    for (let i=first; i<end; i++) {
+      if (visit(i)) return true;
+      if ((i & 15) === 15 && i+1 < end && performance.now()-start >= 3) {
         await yieldTask();
         lifetime.signal.throwIfAborted();
         signal?.throwIfAborted();
@@ -348,9 +363,24 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     return false;
   }
 
-  function copyRows(target: Uint8Array, index: Uint8Array, cols: number, rows: number, signal: AbortSignal) {
+  async function copyRows(target: Uint8Array, index: Uint8Array, cols: number, rows: number, signal: AbortSignal) {
+    if (sites) {
+      const positions = [...sites];
+      const kept = new Set<number>();
+      await visitRange(0,positions.length,k => {
+        const pos = positions[k], y = Math.floor(pos/width), x = pos%width;
+        if (x < cols && y < rows) {
+          const dest = y*cols+x;
+          target.set(bytes.subarray(pos*8,pos*8+8),dest*8);
+          index[dest] = 1;
+          kept.add(dest);
+        }
+        return false;
+      },signal);
+      return kept;
+    }
     const span = Math.min(cols,width);
-    return visitRows(0,Math.min(rows,height),y => {
+    await visitRange(0,Math.min(rows,height),y => {
       // The destination starts empty. Skip empty rows and blank margins,
       // and carry the occupancy index along with the unchanged LUTs.
       const start = y*width;
@@ -401,7 +431,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
               // Simulation can continue, but every LUT chunk must come
               // from the same version of the circuit.
               chunk.set(part);
-            } else part.set(chunk.subarray(0,part.length));
+            } else {
+              part.set(chunk.subarray(0,part.length));
+              if (kind === "index" && trackSites) {
+                if (!offset) sites = new Set();
+                indexSites(offset,part.length);
+              }
+            }
             worker.postMessage(chunk,[chunk.buffer]);
           } catch (error) { reject(error); }
         };
@@ -440,8 +476,12 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       reindex();
     },
     wouldClip(cols: number, rows: number) {
+      if (sites) {
+        for (const i of sites) if (i%width >= cols || i >= rows*width) return true;
+        return false;
+      }
       const first = cols < width ? 0 : rows;
-      return visitRows(first,height,y => {
+      return visitRange(first,height,y => {
         const offset = y*width + (y < rows ? cols : 0);
         return occupied.subarray(offset,(y+1)*width).includes(1);
       });
@@ -449,8 +489,9 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     copyRows,
     async resizeFrom(other: {copyRows: typeof copyRows}) {
       if (layoutRevision) throw new Error("Resize requires a new circuit");
-      await other.copyRows(bytes,occupied,width,height,lifetime.signal);
+      const kept = await other.copyRows(bytes,occupied,width,height,lifetime.signal);
       lifetime.signal.throwIfAborted();
+      sites = trackSites ? kept : undefined;
       layoutRevision++;
     },
     // Read the active buffer once per paint. step() swaps its identity.
@@ -491,6 +532,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       events=undefined;
     },
     get occupied(): Readonly<Uint8Array> { return occupied; },
+    get occupiedSites(): ReadonlySet<number> | undefined { return sites; },
+    get initialLow() { return initial; },
     getLut(x: number, y: number) {
       return luts.getBigUint64(offset(x, y), true);
     },
@@ -509,6 +552,10 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       luts.setBigUint64(pos, lut, true);
       const active = Number(lut !== 0n);
       occupied[pos / 8] = active;
+      if (sites) {
+        if (!active) sites.delete(pos/8);
+        else if (sites.add(pos/8).size > siteLimit) sites = undefined;
+      }
       layoutRevision++;
     },
     getState(x: number, y: number) {

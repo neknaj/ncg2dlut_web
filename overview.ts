@@ -3,7 +3,8 @@ import type { Circuit } from "./circuit.ts";
 import { overviewPixels } from "./paint.ts";
 
 const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
-type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes">;
+type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes"> &
+  Partial<Pick<Circuit, "occupiedSites" | "initialLow">>;
 type Bounds = Omit<Region, "size">;
 
 // A pixel is bright if any cell in its footprint is active. The inverse
@@ -91,7 +92,26 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     const changes = !layout && state === lastState+1 ? circuit.changes : undefined;
     lastState = state;
     lastLayout = circuit.layoutRevision;
-    if (layout) full(circuit.occupied, true);
+    if (layout) {
+      const sites = circuit.occupiedSites;
+      if (sites) {
+        base.fill(0);
+        for (const index of sites) {
+          const i = index%width-x, j = Math.floor(index/width)-y;
+          if (i>=0 && i<cols && j>=0 && j<rows)
+            base[Math.floor(j*h/rows)*w + Math.floor(i*w/cols)] = 1;
+        }
+      } else full(circuit.occupied, true);
+    }
+    if (circuit.initialLow) {
+      let changed = 0;
+      for (let p=0;p<base.length;p++) {
+        const color = palette[base[p]];
+        changed |= output[p] ^ color;
+        output[p] = color;
+      }
+      return changed ? {x:0,y:0,cols:w,rows:h} : undefined;
+    }
     if (changes && changes.length <= partialLimit) return partial(circuit.states, changes);
     if (full(circuit.states, false)) return {x:0, y:0, cols:w, rows:h};
   };
