@@ -52,7 +52,7 @@ let revision = 0;
 let running = true;
 let interval = 0;
 let restart: (() => void) | undefined;
-speedControl(value => {
+const setSpeed = speedControl(value => {
   interval = value;
   if (running) restart?.();
 });
@@ -646,6 +646,7 @@ async function open(source?: File) {
       return;
     }
     if (!large) persist = workspace(source ? null : query.get("l"), report, sample?.name);
+    if (sample?.delay && !new URLSearchParams(location.search).has("delay")) setSpeed(sample.delay);
     await start(design.width, design.height, undefined, small ?? source,
       source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? ioParams(query));
     if (welcome.open) welcome.close("open");

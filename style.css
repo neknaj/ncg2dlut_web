@@ -65,7 +65,7 @@ a { color: #ddd }
 .bar { padding: 3px 9px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; gap: 8px }
 .bar span { color: #bbb }
 #file-mode:not([hidden]) { display: inline; color: #ffe2a9 }
-#examples { width: min(516px,96vw) }
+#examples { width: min(720px,96vw) }
 #tutorial { width: min(515px,96vw) }
 #tutorial p { margin: 8px 0 }
 #lesson-list a { display: flex; justify-content: space-between; gap: 8px; color: #9cdbff; padding: 8px 4px; border-top: 1px solid #555; text-decoration: none }
@@ -134,9 +134,24 @@ body > #lesson { position: sticky; z-index: 7; top: 0 }
   .welcome-columns { grid-template-columns: minmax(0,1fr); gap: 12px }
 }
 #examples p { font-size: 14px; margin: 8px 0 }
-#example-list a { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px; padding: 9px 2px; border-top: 1px solid #444; color: #88d3ff; text-decoration: none }
-#example-list a:hover { background: #222 }
-#example-list small { color: #ccc }
+#example-catalog { display: grid; grid-template-columns: 168px minmax(0,1fr); height: min(540px, 72dvh); border-top: 1px solid #555 }
+#example-catalog nav, #example-list { overflow: auto; overscroll-behavior: contain }
+#example-catalog nav { border-right: 1px solid #555; padding-right: 8px }
+#example-catalog h3 { font-size: 15px; margin: 10px 0 4px }
+#example-catalog button { display: block; width: 100%; text-align: left; padding: 4px 8px; border: none; border-radius: 0; color: #ccc; background: transparent }
+#example-catalog button:hover, #example-list a:hover { background: #222 }
+#example-catalog button[aria-pressed=true] { background: #173447; color: #bde9ff }
+#example-list { padding-left: 12px; scrollbar-gutter: stable }
+#example-list a { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 8px; padding: 8px 2px; border-bottom: 1px solid #444; color: #88d3ff; text-decoration: none }
+#example-list small { grid-column: 1/-1; font-size: 14px; color: #ccc; line-height: 1.5 }
+#example-list span { align-self: center; font-size: 14px; color: #bbb; white-space: nowrap }
+@media (max-width:600px) {
+  #example-catalog { grid-template-columns: 1fr; height: auto }
+  #example-catalog nav { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 0 8px; border: none; border-bottom: 1px solid #555 }
+  #example-catalog h3 { font-size: 14px; margin: 6px 0 3px }
+  #example-catalog button { padding: 4px; font-size: 14px }
+  #example-list { padding: 0; height: clamp(180px, 100dvh - 390px, 460px) }
+}
 #io-panel { position: fixed; z-index: 6; top: 90px; right: 12px; width: min(390px,96vw); max-height: calc(100dvh - 100px); overflow: auto; padding: 8px; background: #111; border: 1px solid #777; font-size: 14px }
 #io-panel :is(button,select,input) { font-size: 14px; padding: 1px 5px }
 #io-bar { display: flex; align-items: center; gap: 8px; touch-action: none; cursor: move }

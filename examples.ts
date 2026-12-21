@@ -2,6 +2,7 @@ import type {Design} from "./binary.ts";
 import {keyboardLcd,mouseLcd,ps2Lcd} from "./ps2-lcd.ts";
 import {audioPins, scaleCircuit} from "./scale.ts";
 import {dviAnimation, gradient, stripAnimation, vgaAnimation} from "./animation.ts";
+import {logicFixtures, logicGroups} from "./examples/logic/index.ts";
 
 type Example = {id:string; name:string; io:string; signals:string[]; samples:number[]; design?:Design; delay?:number; note?:string;
   pins?:string[]; switches?:string[]; loop?:boolean; frame?:number; window?:number};
@@ -91,7 +92,7 @@ function harmonics():Example {
 
 
 
-export function fixtures():Example[] {
+function ioFixtures():Example[] {
   const uart=[1,1,1,1];
   for (const c of hello) {
     for(let i=-1;i<=8;i++){
@@ -135,12 +136,26 @@ export function fixtures():Example[] {
   ];
 }
 
+export function fixtures():Example[] {
+  return [...logicFixtures(),...ioFixtures()];
+}
+
+export const categories = [
+  {title:"論理回路", groups:logicGroups},
+  {title:"I/O 機器", groups:[
+    {title:"シリアル通信", ids:["uart","echo","spi"]},
+    {title:"文字 LCD・PS/2", ids:["lcd","ps2lcd","keylcd","mouselcd","keyboard","mouse","ps2"]},
+    {title:"LED・映像", ids:["blink","neopixel","vga","rgb565","dvi"]},
+    {title:"音声", ids:["scale","harmonics"]},
+  ]},
+];
+
 function circuitOf(sample: Example): Design {
   return sample.design ?? pattern(sample.samples, sample.signals.length);
 }
 
 export function openExample(id: string) {
-  const sample = fixtures().find(s => s.id === id);
+  const sample:Example|undefined = logicFixtures().find(s=>s.id===id) ?? ioFixtures().find(s=>s.id===id);
   if (!sample) throw new Error("指定された作例が見つかりません");
   const {name, io, signals, samples, switches} = sample;
   const pins = sample.pins ?? (samples.length ? signals.map((_, i) => "oL" + (i + 1)) : ["iL1", "oR1"]);
@@ -151,29 +166,54 @@ export function openExample(id: string) {
   const decode = id==="ps2lcd" ? ".t320" : ps2 ? ".t320~ps2,,,0,msb,"+pins.slice(0,2).join(",") : "";
   return {
     design: circuitOf(sample),
+    delay: sample.delay,
     name: "example: " + name.replaceAll("　", " "),
     io,
     analyzer: "1."+(sample.window??128)+".1-1.0."+edge+"." + pins.join(".") + decode + labels,
   };
 }
 
+function exampleLink(sample:Example) {
+  const {id, name, delay, note, samples} = sample;
+  const {width,height} = circuitOf(sample);
+  const link = document.createElement("a");
+  link.href = location.pathname + (delay ? "?delay=" + delay : "") + "#example=" + id;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = name;
+  link.appendChild(document.createElement("span")).textContent = width + " × " + height;
+  link.appendChild(document.createElement("small")).textContent = note ?? samples.length + " tick";
+  return link;
+}
+
 export function examples() {
-  const list = document.querySelector("#example-list")!;
   const dialog = document.querySelector<HTMLDialogElement>("#examples")!;
-  if (!list.children.length) {
-    const rows = fixtures().map(sample => {
-      const {id, name, delay, note, samples} = sample;
-      const design = circuitOf(sample);
-      const a = document.createElement("a");
-      a.href = location.pathname + (delay ? "?delay=" + delay : "") + "#example=" + id;
-      a.target = "_blank";
-      a.rel = "noopener";
-      a.textContent = name;
-      a.appendChild(document.createElement("small")).textContent =
-        design.width + " × " + design.height + "　" + (note ?? samples.length + " tick");
-      return a;
-    });
-    list.replaceChildren(...rows);
+  const menu = dialog.querySelector("nav")!;
+  const list = dialog.querySelector<HTMLElement>("#example-list")!;
+  if (!menu.children.length) {
+    const links = new Map(fixtures().map(sample=>[sample.id,exampleLink(sample)]));
+    let selected: HTMLButtonElement | undefined;
+    for (const category of categories) {
+      const section = menu.appendChild(document.createElement("div"));
+      section.appendChild(document.createElement("h3")).textContent = category.title;
+      for (const group of category.groups) {
+        const button = section.appendChild(document.createElement("button"));
+        button.textContent = group.title;
+        button.setAttribute("aria-controls",list.id);
+        button.setAttribute("aria-pressed","false");
+        button.onclick = () => {
+          selected?.setAttribute("aria-pressed","false");
+          selected = button;
+          button.setAttribute("aria-pressed","true");
+          list.replaceChildren();
+          list.setAttribute("aria-label", group.title);
+          if ("hint" in group && group.hint) list.appendChild(document.createElement("p")).textContent = group.hint;
+          for (const id of group.ids) list.append(links.get(id)!);
+          list.scrollTop = 0;
+        };
+        if (!selected) button.click();
+      }
+    }
   }
   dialog.showModal();
 }

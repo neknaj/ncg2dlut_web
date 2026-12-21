@@ -219,8 +219,11 @@
   </dialog>
   <dialog id="examples" aria-labelledby="examples-heading">
     <form method="dialog" class="history-heading"><strong id="examples-heading">作例一覧　Open example</strong><button>閉じる</button></form>
-    <p>回路と I/O 設定を新しいタブで開く。reset で先頭から再生する。</p>
-    <div id="example-list"></div>
+    <p>作例を選ぶと、新しいタブで回路を開く。各回路はそのまま編集できる。</p>
+    <div id="example-catalog">
+      <nav aria-label="作例の分類"></nav>
+      <section id="example-list"></section>
+    </div>
   </dialog>
   <section id="io-panel" hidden>
     <div id="io-bar"><strong>I/O</strong><span id="io-title"></span><button id="io-add">＋ 機器を追加</button><button id="io-hide" title="接続を保って閉じる">閉じる</button></div>

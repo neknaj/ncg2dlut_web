@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import init, {EventCircuit} from "@neknaj/ncg2dlut-rs";
 import {createCircuit} from "./circuit.ts";
-import {fixtures,pattern,openExample} from "./examples.ts";
+import {categories,fixtures,pattern,openExample} from "./examples.ts";
 import decoder, {Raster,Strip,Ps2,TextLcd} from "./decoder/pkg/decoder.js";
 import {readIO,writeIO} from "./io-config.ts";
 import {createBinary,fragment,unpack} from "./binary.ts";
@@ -239,6 +239,11 @@ for (const fixture of fixtures()) {
   const link=await fragment(bytes);
   assert(link,fixture.id+" share size");
   assert.deepEqual(await unpack(link),bytes,fixture.id+" share round trip");
+  if (!fixture.io) {
+    // Gate inventories, timing and truth tables run in examples/logic/*.test.mjs.
+    fixture.pins.forEach((pin,i)=>assert(sample.analyzer.includes("!"+pin+":"+signals[i]),fixture.id));
+    continue;
+  }
   const {width,height,luts}=fixture.design ?? pattern(samples,signals.length);
   for (const engine of [undefined,EventCircuit]) {
     const circuit=await createCircuit(width,height,engine);
@@ -304,3 +309,4 @@ for (const fixture of fixtures()) {
     } finally {circuit.dispose();}
   }
 }
+assert.deepEqual(categories.flatMap(c=>c.groups.flatMap(g=>g.ids)).sort(), [...ids].sort());

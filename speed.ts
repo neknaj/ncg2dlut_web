@@ -102,4 +102,5 @@ export function speedControl(onChange: (value: number) => void) {
     set(value, speedPosition(value));
   };
   set(Number(new URLSearchParams(location.search).get("delay")));
+  return set;
 }

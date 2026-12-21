@@ -27,6 +27,22 @@ Wasm のビルドには Rust 1.99.1、wasm32-unknown-unknown ターゲット、w
 
 [作例一覧](https://neknaj.github.io/ncg2dlut_web/#example) から作例を開くと、回路と計測器の設定を読み込み、`example: 作例名` を初期名とするプロジェクトを作成する。各作例は別タブで開く。reset で先頭から再生できる。
 
+#### 論理回路の作例
+
+「作例一覧」で分類を選び、回路名をクリックする。盤面の入力を切り替えると、ロジアナに入出力の波形が表示される。「stop」で停止し、「step」で 1 tick ずつ進めると、出力が確定するまでの時間を比較できる。
+
+| 分類 | 作例 |
+| --- | --- |
+| 基本ゲート | NOT、AND、OR、XOR、NAND、NOR、XNOR |
+| NAND・NOR の応用 | NOT、AND、OR、XOR を [NAND](https://neknaj.github.io/ncg2dlut_web/#example=xor-nand) または [NOR](https://neknaj.github.io/ncg2dlut_web/#example=xor-nor) だけで構成する。配線と分岐には BUF を使う。 |
+| 加算器 | 半加算器、全加算器は [1 セルの LUT](https://neknaj.github.io/ncg2dlut_web/#example=full-adder)、[XOR を含む基本ゲート](https://neknaj.github.io/ncg2dlut_web/#example=full-adder-gates)、AND・OR・NOT、NAND、NOR の 5 構成。[4 bit 加算器](https://neknaj.github.io/ncg2dlut_web/#example=ripple-adder) は桁上がりを右から左に伝搬する。 |
+| マルチプレクサ | 2 入力の選択回路を 1 セルの LUT と AND・OR・NOT で構成する。 |
+| ラッチ・発振器 | SR、ゲート付き SR、D、JK、T の各ラッチとリング発振器。SR、ゲート付き SR、D には基本ゲート版もある。 |
+
+ラッチへの書き込みでは、帰還路を 1 周する間、データと書き込み条件を固定する。[D ラッチ](https://neknaj.github.io/ncg2dlut_web/#example=d-latch) では EN を 1 にして D を 2 tick 以上固定し、EN を 0 にすると Q がその値を保持する。[基本ゲート版](https://neknaj.github.io/ncg2dlut_web/#example=d-latch-gates) では 4 tick 以上固定する。入力を固定する時間が短いと、帰還路に異なる値が残り、出力が周期的に変化する。
+
+[T ラッチ](https://neknaj.github.io/ncg2dlut_web/#example=t-latch) で T と EN をともに 1 にすると、Q が 2 tick ごとに反転する。停止中に EN を 1 にし、「step」を 2 回押して EN を 0 にすると、1 回だけ反転した値を保持する。
+
 開始画面の第0回は「この配線を編集する」で入力の状態を引き継ぐ。[操作チュートリアル](https://neknaj.github.io/ncg2dlut_web/#tutorial) は、エディターの「使い方」からも開ける。第1〜7回では、セルの編集、実行と停止、範囲操作、ロジアナ、I/O、履歴と分岐、ファイルと URL の共有を順に試せる。「編集を続ける」で案内を閉じ、練習中の回路をそのまま編集できる。
 
 ### I/O
