@@ -1,4 +1,5 @@
-import { loadBinary, loadRuntime } from "@neknaj/ncg2dlut-wat";
+import { loadRuntime } from "@neknaj/ncg2dlut-wat";
+import { chunkSize, headerSize as header, readImage, writeImage, type FileJob, type FileMessage, type FileResult } from "./file-image.ts";
 
 export type Side = "up" | "right" | "down" | "left";
 
@@ -37,7 +38,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   const stride = width + 2;
   const size = stride * (height + 2);
   const lutSize = width * height * 8;
-  const header = 64, fileSize = header + lutSize;
+  const fileSize = header + lutSize;
   const total = fileSize + 2 * size + width * height;
   if (total > 2 ** 32) throw new RangeError("Circuit exceeds wasm32 memory");
 
@@ -51,7 +52,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   let current = new Uint8Array(memory.buffer, fileSize, size);
   let next = new Uint8Array(memory.buffer, fileSize + size, size);
   let events: Events | undefined;
-  let compile = !!Engine, dirty = false;
+  let compile = !!Engine, dirty = false, initial = true;
   let lastCell = -1, lastValue = 0;
   let observation = 0;
 
@@ -160,6 +161,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   }
 
   function advance(ticks: number) {
+    initial = false;
     if (compile) {
       try { startEvents(); }
       catch (error) {
@@ -201,25 +203,71 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     layoutRevision++;
   }
 
+  const lifetime = new AbortController();
+  async function transferFile(source?: Blob) {
+    const {signal} = lifetime;
+    signal.throwIfAborted();
+    if (fileSize < chunkSize || typeof Worker === "undefined") return;
+    const revision = layoutRevision;
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./file-worker.ts", import.meta.url), {type:"module"});
+    } catch {
+      return;
+    }
+    let cancel: () => void = () => {};
+    try {
+      return await new Promise<FileResult | undefined>((resolve,reject) => {
+        cancel = () => reject(signal.reason);
+        signal.addEventListener("abort", cancel, {once:true});
+        let started = false;
+        worker.onerror = event => {
+          // A browser may expose Worker but block module workers at startup.
+          if (!started) { event.preventDefault(); resolve(undefined); }
+          else reject(new Error(event.message));
+        };
+        worker.onmessageerror = () => reject(new Error("ファイルの転送に失敗しました。"));
+        worker.onmessage = ({data}: MessageEvent<FileMessage>) => {
+          started = true;
+          if (data.kind === "error") return reject(data.error);
+          if (!source && layoutRevision !== revision)
+            return reject(new Error("保存中に回路が変更されたため、保存を中止しました。"));
+          if (data.kind === "done") return resolve(data);
+          try {
+            const {kind,offset,chunk} = data;
+            const target = kind === "index" ? occupied : bytes;
+            const part = target.subarray(offset,offset+chunk.length);
+            if (kind === "save") {
+              // Simulation can continue, but every LUT chunk must come
+              // from the same version of the circuit.
+              chunk.set(part);
+            } else part.set(chunk.subarray(0,part.length));
+            worker.postMessage(chunk,[chunk.buffer]);
+          } catch (error) { reject(error); }
+        };
+        worker.postMessage({width,height,source} satisfies FileJob);
+      });
+    } finally {
+      signal.removeEventListener("abort",cancel);
+      worker.terminate();
+    }
+  }
+
   return {
     width, height,
     // Import into a new, unpublished circuit. Validation precedes activation.
     async loadFile(source: Blob) {
       if (source.size !== fileSize) throw new RangeError("Invalid file size");
-      const codec = await loadBinary(memory);
-      const target = new Uint8Array(memory.buffer, 0, fileSize);
-      const chunk = 8 * 1024 * 1024;
-      for (let offset = 0; offset < fileSize; offset += chunk) {
-        target.set(new Uint8Array(await source.slice(offset, offset + chunk).arrayBuffer()), offset);
+      if (await transferFile(source)) {
+        layoutRevision++;
+      } else {
+        await readImage(memory,source,width,height,lifetime.signal);
+        reindex();
       }
-      const shape = codec.validateInPlace(fileSize);
-      if (shape.width !== width || shape.height !== height) throw new RangeError("Invalid dimensions");
-      reindex();
     },
     async file() {
-      const codec = await loadBinary(memory);
-      const data = codec.sealInPlace(width, height);
-      return new Blob([data as Uint8Array<ArrayBuffer>], {type:"application/octet-stream"});
+      const result = await transferFile();
+      return result?.file ?? writeImage(memory,width,height);
     },
     // Copy rows without unpacking LUTs to JS BigInts during resize.
     copyTo(target: Uint8Array, cols: number, rows: number) {
@@ -247,15 +295,21 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     selectEvents(factory: EventFactory) {
       if (events || compile) return true;
       Engine = factory;
-      // Only the interior must be LOW. startEvents replays held inputs.
-      for (let y = 1; y <= height; y++) {
-        const row = y * stride + 1;
-        if (current.subarray(row, row + width).some(Boolean)) return false;
+      // New and reset circuits are LOW by construction. Only a live WAT
+      // switch needs to inspect the interior. Held inputs are replayed later.
+      if (!initial) {
+        const view = new DataView(current.buffer, current.byteOffset, current.byteLength);
+        for (let y = 1; y <= height; y++) {
+          let i = y * stride + 1;
+          const end = i + width;
+          for (; i <= end - 4; i += 4) if (view.getUint32(i)) return false;
+          for (; i < end; i++) if (current[i]) return false;
+        }
       }
       compile = true;
       return true;
     },
-    dispose() { events?.free(); events = undefined; },
+    dispose() { lifetime.abort(); events?.free(); events = undefined; },
     get occupied(): Readonly<Uint8Array> { return occupied; },
     getLut(x: number, y: number) {
       return luts.getBigUint64(offset(x, y), true);
@@ -307,6 +361,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       if (ticks) advance(ticks);
     },
     reset() {
+      initial = true;
       changedCells = undefined;
       stateRevision++;
       events?.free();

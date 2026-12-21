@@ -49,6 +49,7 @@ window.addEventListener("beforeunload", e => {
   if (unsavedFile) { e.preventDefault(); e.returnValue = true; }
 });
 let revision = 0;
+let incoming: Circuit | undefined;
 let running = true;
 let interval = 0;
 let restart: (() => void) | undefined;
@@ -132,14 +133,17 @@ function report(text: string) {
 }
 
 function fail(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+  const reason = error instanceof Error ? error.message : String(error);
+  const message = reason === "CRC mismatch" ? "回路ファイルの CRC が一致しないため、読み込みを中止しました。" : reason;
   if (welcome.open) document.querySelector("#welcome-error")!.textContent = message;
   else report(message);
 }
 
 async function start(width: number, height: number,
-    previous?: Circuit, restored?: Design | File | null, analyzer?: string | null, ioSettings = ioParams(params()), demoHigh=false) {
-  const token = ++revision;
+    previous?: Circuit, restored?: Design | File | null, analyzer?: string | null, ioSettings = ioParams(params()), demoHigh=false,
+    token = ++revision) {
+  incoming?.dispose();
+  incoming = undefined;
   const frontier = width * height > 65536;
   let preferRust = new URLSearchParams(location.search).get("runtime") !== "wat";
   const preload = preferRust ? loadEvents(frontier).catch(() => undefined) : undefined;
@@ -148,14 +152,26 @@ async function start(width: number, height: number,
     console.warn(error);
     report("Rust 版の初期化に失敗したため WAT で実行");
   }), api]);
-  if (token !== revision) return;
+  if (token !== revision) { circuit.dispose(); return; }
   const large = width * height > historyLimit;
-  if (restored instanceof File) await circuit.loadFile(restored);
+  if (restored instanceof File) {
+    incoming = circuit;
+    const status = welcome.open ? document.querySelector("#welcome-error")! : notice;
+    const text = "回路ファイルを検証中…";
+    clearTimeout(noticeTimer);
+    status.textContent = text;
+    try { await circuit.loadFile(restored); }
+    catch (error) { circuit.dispose(); throw error; }
+    finally {
+      if (incoming === circuit) incoming = undefined;
+      if (!incoming && status.textContent === text) status.textContent = "";
+    }
+  }
   else if (restored) restored.luts.forEach((value,i) =>
     circuit.setLut(i % width + 1, Math.floor(i / width) + 1, value));
   else if (previous) circuit.loadFrom(previous);
   else if (restored !== null) layout(circuit, lutApi);
-  if (token !== revision) return;
+  if (token !== revision) { circuit.dispose(); return; }
   dispose?.();
   unsavedFile = large && !!previous;
   document.querySelector<HTMLElement>("#file-mode")!.hidden = !large;
@@ -492,18 +508,28 @@ async function start(width: number, height: number,
     if (old) { undoCells -= old.luts.length; replace(old.area, old.luts); editor.select(selected); }
     undo.disabled = !historyStack.length;
   };
-  document.querySelector<HTMLButtonElement>("#save")!.onclick = async () => {
-    const id = revision;
+  const save = document.querySelector<HTMLButtonElement>("#save")!;
+  save.disabled = false;
+  save.onclick = async () => {
+    const version = circuit.layoutRevision;
+    save.disabled = true;
     try {
-    const data = await circuit.file();
-    if (id !== revision) return;
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(data);
-    link.download = fileName("circuit-" + width + "x" + height) + ".ncg2dlut";
-    link.click();
-    unsavedFile = false;
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-    } catch (error) { fail(error); }
+      if (large) report("保存用ファイルを作成中…");
+      const data = await circuit.file();
+      if (refreshLink !== syncLink) return;
+      if (version !== circuit.layoutRevision) throw new Error("保存中に回路が変更されたため、保存を中止しました。");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(data);
+      link.download = fileName("circuit-" + width + "x" + height) + ".ncg2dlut";
+      link.click();
+      unsavedFile = false;
+      if (large) report("回路ファイルのダウンロードを開始しました");
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch (error) {
+      if (refreshLink === syncLink && !(error instanceof DOMException && error.name==="AbortError")) fail(error);
+    } finally {
+      if (refreshLink === syncLink) save.disabled = false;
+    }
   };
   share.onclick = async () => {
     const link=new URL(location.href);
@@ -647,8 +673,9 @@ async function open(source?: File) {
     }
     if (!large) persist = workspace(source ? null : query.get("l"), report, sample?.name);
     if (sample?.delay && !new URLSearchParams(location.search).has("delay")) setSpeed(sample.delay);
+    // Keep one request ID through header validation, CRC and activation.
     await start(design.width, design.height, undefined, small ?? source,
-      source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? ioParams(query));
+      source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? ioParams(query), false, id);
     if (welcome.open) welcome.close("open");
   } catch (error) {
     if (id !== revision) return;

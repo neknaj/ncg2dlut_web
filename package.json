@@ -8,7 +8,7 @@
     "pretest": "npm run vcs:build && npm run decoder:test",
     "prebuild": "npm run vcs:build && node prepare-events.mjs",
     "predev": "npm run vcs:build && node prepare-events.mjs",
-    "test": "tsc && node runtime.test.ts && node events.test.mjs && node operations.test.ts && node render.test.ts && node examples.test.mjs && node --test examples/logic/*.test.mjs",
+    "test": "tsc && node runtime.test.ts && node events.test.mjs && node operations.test.ts && node render.test.ts && node examples.test.mjs && node file-image.test.mjs && node --test examples/logic/*.test.mjs",
     "build": "tsc && vite build --base=./ --target=es2022",
     "wat:local": "npm --prefix ../ncg2dlut_wat run build && npm install --no-save --no-audit --no-fund --ignore-scripts ../ncg2dlut_wat",
     "events:local": "node prepare-events.mjs --local",
