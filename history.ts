@@ -3,7 +3,7 @@ import { init, advance, key, record, restore, startFrom, type Entry, type Operat
 const ready = init();
 ready.catch(() => {});
 const database = new Promise<IDBDatabase>((resolve, reject) => {
-  const request = indexedDB.open("ncg2dlut-history", 4);
+  const request = indexedDB.open("ncg2dlut-history", 5);
   request.onupgradeneeded = event => {
     if (event.oldVersion < 1) {
       const store = request.result.createObjectStore("versions", { keyPath: "id" });
@@ -12,6 +12,7 @@ const database = new Promise<IDBDatabase>((resolve, reject) => {
     }
     if (event.oldVersion < 3) request.result.createObjectStore("operations", { keyPath: "id" }).createIndex("repo", "repo");
     if (event.oldVersion < 2) request.transaction!.objectStore("versions").createIndex("repo", "repo");
+    if (event.oldVersion < 5) request.result.createObjectStore("projectInfo", { keyPath: "repo" });
     if (event.oldVersion < 4) {
       request.result.createObjectStore("projectNames");
       const catalog = request.result.createObjectStore("catalog", { keyPath: "id" });
@@ -61,16 +62,83 @@ function metadata(row: Revision, fork = false): Entry {
   return {id, repo, change, time, message, parent, extraParents: extraParents ?? [], fork};
 }
 
+export type ProjectInfo = { repo: string; opened?: number; last?: string; trashed?: number };
+export type CatalogEntry = Entry & {view?: string};
+
+// Keep the local instrument settings alongside the preview metadata. They
+// don't affect the circuit bytes, change ID, Git object or branch topology.
+export async function saveView(local: string, view: string) {
+  const db = await database;
+  await new Promise<void>((resolve,reject) => {
+    const tx = db.transaction("catalog","readwrite");
+    const store = tx.objectStore("catalog");
+    const find = store.get(local.split(".")[2]);
+    find.onsuccess = () => {
+      const row: CatalogEntry | undefined = find.result;
+      if (row && key(row)===local && (row.view ?? "")!==view) store.put({...row,view});
+    };
+    tx.oncomplete=()=>resolve();
+    tx.onabort=()=>reject(tx.error);
+  });
+}
+
 export async function catalog() {
   await ready;
   const db = await database;
-  const tx = db.transaction(["catalog", "projectNames"]);
+  const tx = db.transaction(["catalog", "projectNames", "projectInfo"]);
   const names = tx.objectStore("projectNames");
-  const [rows, keys, titles] = await Promise.all([
-    read<Entry[]>(tx.objectStore("catalog").getAll()),
+  const [rows, keys, titles, info] = await Promise.all([
+    read<CatalogEntry[]>(tx.objectStore("catalog").getAll()),
     read(names.getAllKeys()), read<string[]>(names.getAll()),
+    read<ProjectInfo[]>(tx.objectStore("projectInfo").getAll()),
   ]);
-  return { rows, names: new Map(keys.map((repo, i) => [String(repo), titles[i]])) };
+  return { rows, names: new Map(keys.map((repo, i) => [String(repo), titles[i]])),
+    info: new Map(info.map(item => [item.repo, item])) };
+}
+
+// Compare the catalog again inside the write transaction. A new revision,
+// rename or restore in another tab invalidates the user's confirmation.
+export async function changeProject(repo: string, snapshot: Awaited<ReturnType<typeof catalog>>,
+    action: "trash" | "restore" | "delete") {
+  const rows = snapshot.rows.filter(r => r.repo === repo);
+  const expected = new Set(rows.map(r => r.id));
+  const trashed = snapshot.info.get(repo)?.trashed;
+  if (!rows.length || (action === "trash") === !!trashed) throw new Error("操作対象の回路を確認してください");
+  const db = await database;
+  const stores = ["projectNames", "projectInfo", "catalog", "versions", "operations", "heads"];
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(stores, "readwrite");
+    const info = tx.objectStore("projectInfo");
+    const projects = tx.objectStore("projectNames");
+    const ids = tx.objectStore("catalog").index("repo").getAllKeys(repo);
+    const name = projects.get(repo);
+    const state = info.get(repo);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error("別のタブで回路が変更された。履歴を開き直してください。"));
+    state.onsuccess = () => {
+      if (ids.result.length !== expected.size || ids.result.some(id => !expected.has(String(id))) ||
+          name.result !== snapshot.names.get(repo) || state.result?.trashed !== trashed) {
+        tx.abort();
+        return;
+      }
+      if (action !== "delete") {
+        info.put({...state.result, repo, trashed: action === "trash" ? Date.now() : undefined});
+        return;
+      }
+      info.delete(repo);
+      projects.delete(repo);
+      for (const store of ["versions","operations","catalog"]) {
+        const data = tx.objectStore(store);
+        const keys = data.index("repo").getAllKeys(repo);
+        keys.onsuccess = () => { for (const key of keys.result) data.delete(key); };
+      }
+      const heads = tx.objectStore("heads");
+      for (const change of new Set(rows.map(r => r.change))) {
+        const head = heads.get(change);
+        head.onsuccess = () => { if (expected.has(head.result)) heads.delete(change); };
+      }
+    };
+  });
 }
 
 export async function projectName(repo: string): Promise<string | undefined> {
@@ -81,12 +149,17 @@ export async function projectName(repo: string): Promise<string | undefined> {
 export async function renameProject(repo: string, name: string) {
   const db = await database;
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("projectNames", "readwrite");
+    const tx = db.transaction(["projectNames","projectInfo","catalog"], "readwrite");
     const names = tx.objectStore("projectNames");
-    if (name.trim()) names.put(name.trim(), repo);
-    else names.delete(repo);
+    const state = tx.objectStore("projectInfo").get(repo);
+    const item = tx.objectStore("catalog").index("repo").getKey(repo);
+    item.onsuccess = () => {
+      if (!item.result || state.result?.trashed) { tx.abort(); return; }
+      if (name.trim()) names.put(name.trim(), repo);
+      else names.delete(repo);
+    };
     tx.oncomplete = () => resolve();
-    tx.onabort = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error("別のタブで回路が削除されました"));
   });
 }
 
@@ -101,8 +174,9 @@ export async function derive(entry: Entry, mode: "branch" | "orphan", name: stri
   return row;
 }
 
-export function workspace(local: string | null, notify: (s: string) => void) {
+export function workspace(local: string | null, notify: (s: string) => void, initialName = "") {
   let base: Revision | undefined;
+  let opened = false;
   let queue = Promise.resolve();
   async function save(bytes: Uint8Array, message: string) {
     await ready;
@@ -112,15 +186,28 @@ export function workspace(local: string | null, notify: (s: string) => void) {
       // A shared URL cannot write to an unrelated local change.
       if (item && restore(item, local, bytes)) base = item;
     }
-    const tx = db.transaction(["heads", "versions", "operations", "catalog"], "readwrite");
+    const tx = db.transaction(["heads", "versions", "operations", "catalog", "projectInfo", "projectNames"], "readwrite");
     const heads = tx.objectStore("heads");
     const result = await new Promise<ReturnType<typeof advance>>((resolve, reject) => {
+      const state = tx.objectStore("projectInfo").get(base?.repo ?? "");
       const request = heads.get(base?.change ?? "");
       let next: ReturnType<typeof advance>;
       request.onsuccess = () => {
-        try { next = advance(base, request.result, bytes, message); }
+        if (base && (!request.result || state.result?.trashed)) {
+          // The old graph was deleted in another tab. Keep these edits in a
+          // new project with its own root, without dangling parent links.
+          base = undefined;
+          notify("元の回路が削除されたため、編集中の回路を新規プロジェクトとして保存する。");
+        }
+        try { next = advance(base, base ? request.result : undefined, bytes, message); }
         catch (error) { tx.abort(); reject(error); return; }
+        if (!opened || next.write) {
+          const row = next.revision;
+          tx.objectStore("projectInfo").put({repo:row.repo, opened:Date.now(), last:row.id});
+        }
         if (next.write) {
+          // A project's name and its first revision must commit together.
+          if (!opened && !base && initialName) tx.objectStore("projectNames").add(initialName, next.revision.repo);
           const kind = next.fork ? "fork" : message ? "checkpoint" : "save";
           try {
             tx.objectStore("operations").add(record([next.revision], base?.id, next.revision.id, kind));
@@ -134,6 +221,7 @@ export function workspace(local: string | null, notify: (s: string) => void) {
       tx.onabort = () => reject(tx.error);
     });
     base = result.revision;
+    opened = true;
     if (result.fork) notify("元の版から自動分岐しました");
     return key(base);
   }
@@ -157,7 +245,7 @@ export async function appendProject(rows: Revision[], after: string, kind: strin
   if (!rows.length) return;
   const op = record(rows, base?.id, after, kind);
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(["heads", "versions", "operations", "catalog", "projectNames"], "readwrite");
+    const tx = db.transaction(["heads", "versions", "operations", "catalog", "projectNames", "projectInfo"], "readwrite");
     const heads = tx.objectStore("heads");
     const store = tx.objectStore("versions");
     const insert = () => {
@@ -171,9 +259,10 @@ export async function appendProject(rows: Revision[], after: string, kind: strin
     };
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error("編集中に先頭が変わりました。最新版を開いてください。"));
-    if (base && kind !== "fork") {
+    if (base) {
+      const state = tx.objectStore("projectInfo").get(base.repo);
       const req = heads.get(base.change);
-      req.onsuccess = () => req.result === base.id ? insert() : tx.abort();
+      req.onsuccess = () => !state.result?.trashed && req.result && (kind==="fork" || req.result===base.id) ? insert() : tx.abort();
     } else insert();
   });
 }

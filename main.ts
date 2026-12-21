@@ -1,8 +1,10 @@
 import { Cells } from "./viewport.ts";
-import { workspace, localBytes, exportProject, projectName, renameProject } from "./history.ts";
+import { workspace, localBytes, exportProject, projectName, renameProject, saveView } from "./history.ts";
 import { createCircuit, loadEvents, type Circuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
-import { describePort } from "./ports.ts";
+import { describePort, portConnections, type Port } from "./ports.ts";
+import { setupIO } from "./io.ts";
+import { welcomeScreen } from "./welcome.ts";
 import { speedControl } from "./speed.ts";
 import { readout } from "./readout.ts";
 import { setupEditor, layout } from "./editor.ts";
@@ -17,6 +19,28 @@ const share = document.querySelector<HTMLButtonElement>("#share")!;
 const file = document.querySelector<HTMLInputElement>("#file")!;
 const undo = document.querySelector<HTMLButtonElement>("#undo")!;
 const api = Promise.all([loadLut(), createBinary(), createTools()]);
+const exampleButton = document.querySelector<HTMLButtonElement>("#examples-open")!;
+const startTools = document.querySelector<HTMLElement>("#start-tools")!;
+const welcome = document.querySelector<HTMLDialogElement>("#welcome")!;
+const versions = document.querySelector<HTMLButtonElement>("#versions")!;
+document.querySelector<HTMLButtonElement>("#new-tab")!.onclick = () => {
+  window.open(location.pathname, "_blank", "noopener");
+};
+const examplesRequested = () => location.hash === "#example" || location.hash === "#examples";
+const narrow = window.matchMedia("(max-width: 900px)");
+function placeExamples() {
+  // On small screens the editor sidebar appears below the entire board.
+  if (narrow.matches) document.querySelector(".files")!.prepend(startTools);
+  else document.querySelector(".app-title")!.append(startTools);
+}
+placeExamples();
+narrow.onchange = placeExamples;
+exampleButton.onclick = async () => {
+  try {
+    const {examples}=await import("./examples.ts");
+    examples();
+  } catch (e) {fail(e);}
+};
 let synced = false;
 let unsavedFile = false;
 window.addEventListener("beforeunload", e => {
@@ -31,27 +55,38 @@ speedControl(value => {
   if (running) restart?.();
 });
 const warning = document.querySelector<HTMLElement>("#paused-warning")!;
+const settingsButton = warning.querySelector("button")!;
 let warningTimer: number;
 
 function hideWarning() {
   clearTimeout(warningTimer);
   warning.hidden = true;
+  settingsButton.onclick = null;
 }
 
-function warnPaused(port: HTMLElement) {
+function warnPort(port: HTMLElement, owner?: string, showSettings?: () => void) {
   const rect = port.getBoundingClientRect();
   clearTimeout(warningTimer);
+  warning.querySelector("strong")!.textContent = owner
+    ? port.dataset.pin + " の入力は " + owner + " が制御中" : "シミュレーション停止中";
+  warning.querySelector("span")!.textContent = owner
+    ? "手動で切り替えるには I/O の接続を切断する。" : "入力は step または run で伝搬します";
+  settingsButton.hidden = !owner;
+  settingsButton.onclick = () => { hideWarning(); showSettings?.(); };
   warning.hidden = false;
   const x = rect.left + (rect.width - warning.offsetWidth) / 2;
   const above = rect.top - warning.offsetHeight - 6;
   warning.style.left = Math.max(8, Math.min(x, innerWidth - warning.offsetWidth - 8)) + "px";
   warning.style.top = (above >= 8 ? above : rect.bottom + 6) + "px";
-  warningTimer = window.setTimeout(hideWarning, 3000);
+  warningTimer = window.setTimeout(hideWarning, owner ? 6500 : 3000);
 }
 let dispose: (() => void) | undefined;
 let refreshLink: (() => void) | undefined;
 let persist = workspace(null, report);
 const params = () => new URLSearchParams(location.hash.slice(1));
+function hasProject(query: URLSearchParams) {
+  return query.has("c") || query.has("l") || !!query.get("example");
+}
 const nameField = document.querySelector<HTMLInputElement>("#project-name")!;
 const pageTitle = document.title;
 function showName(name: string) {
@@ -94,11 +129,13 @@ function report(text: string) {
 }
 
 function fail(error: unknown) {
-  report(error instanceof Error ? error.message : String(error));
+  const message = error instanceof Error ? error.message : String(error);
+  if (welcome.open) document.querySelector("#welcome-error")!.textContent = message;
+  else report(message);
 }
 
 async function start(width: number, height: number,
-    previous?: Circuit, restored?: Design | File, analyzer?: string | null) {
+    previous?: Circuit, restored?: Design | File | null, analyzer?: string | null, ioSettings = params().get("io")) {
   const token = ++revision;
   const frontier = width * height > 65536;
   let preferRust = new URLSearchParams(location.search).get("runtime") !== "wat";
@@ -114,7 +151,7 @@ async function start(width: number, height: number,
   else if (restored) restored.luts.forEach((value,i) =>
     circuit.setLut(i % width + 1, Math.floor(i / width) + 1, value));
   else if (previous) circuit.loadFrom(previous);
-  else layout(circuit, lutApi);
+  else if (restored !== null) layout(circuit, lutApi);
   if (token !== revision) return;
   dispose?.();
   unsavedFile = large && !!previous;
@@ -144,7 +181,7 @@ async function start(width: number, height: number,
   const tick = document.querySelector<HTMLOutputElement>("#tick")!;
   const showTick = readout(tick, "#eee", true);
   const cells = new Cells();
-  const ports: { button: HTMLButtonElement; side: Side; index: number; high: boolean }[] = [];
+  const ports: Port[] = [];
   let ticks = 0;
   let timer: number | undefined;
   let frame: number | undefined;
@@ -159,51 +196,83 @@ async function start(width: number, height: number,
 
       const side: Side = x === 0 ? "left" : x > width ? "right" : y === 0 ? "up" : "down";
       const index = edgeX ? y : x;
-      const entry = { button, side, index, high: false };
+      const entry: Port = { button, side, index, high: false };
       ports.push(entry);
       button.className = "port";
+      button.dataset.pin = side[0].toUpperCase()+index;
       button.textContent = String(index);
       button.setAttribute("aria-label", side + " " + index);
       button.onclick = () => {
+        if (io.intercept(button)) return;
+        if (entry.driven) {
+          warnPort(button, entry.driven, io.showSettings);
+          return;
+        }
+        hideWarning();
+        // The I/O panel can drive a real input even if it is off screen.
+        if (!entry.high && !(button.isConnected ? button.classList.contains("connected-in")
+            : portConnections(circuit,side,index).input)) return;
         entry.high = !entry.high;
         circuit.setInput(side, index, entry.high);
         render();
-        if (!running) warnPaused(button);
+        if (!running) warnPort(button);
       };
     }
   }
 
   const previousPorts = new Int8Array(ports.length).fill(-1);
   let visible: number[] = [];
-  cells.onBounds = (left, top, right, bottom) => {
+  cells.onBounds = (left, top, right, bottom, target) => {
     // Port order is top, alternating left/right, then bottom.
     const next = new Set<number>();
-    for (let x = left; x < right; x++) {
+    for (let x = left; target && x < right; x++) {
       if (!top) next.add(x);
       if (bottom === height) next.add(width + 2 * height + x);
     }
-    for (let y = top; y < bottom; y++) {
+    for (let y = top; target && y < bottom; y++) {
       if (!left) next.add(width + 2 * y);
       if (right === width) next.add(width + 2 * y + 1);
     }
     for (const i of visible) if (!next.has(i)) ports[i].button.remove();
     visible = [...next];
+    if (!target) return;
     for (const i of visible) {
-      const button = ports[i].button;
-      if (!button.isConnected) { previousPorts[i] = -1; board.append(button); }
+      const {button, side, index} = ports[i];
+      if (button.parentElement === target) continue;
+      if (target !== board) {
+        button.style.setProperty("--pin-x", String(side==="left" ? 0 : side==="right" ? width+1 : index));
+        button.style.setProperty("--pin-y", String(side==="up" ? 0 : side==="down" ? height+1 : index));
+      }
+      previousPorts[i] = -1;
+      target.append(button);
     }
   };
 
   let circuitAddress = "";
+  let lastView = "";
   function updateAddress() {
-    if (!circuitAddress) return;
+    if (!circuitAddress && !large) return;
     const settings = encodeURIComponent(waves.settings()).replaceAll("%3A",":").replaceAll("%2C",",");
-    history.replaceState(null, "", circuitAddress + (settings ? "&a=" + settings : ""));
+    const ioParam=io.settings();
+    const hash=[circuitAddress.slice(1),settings && "a="+settings,ioParam && "io="+ioParam].filter(Boolean).join("&");
+    const local=new URLSearchParams(circuitAddress.slice(1)).get("l");
+    const view=hash.slice(circuitAddress.slice(1).length);
+    if (local && lastView!==local+view) {
+      lastView=local+view;
+      void saveView(local,view).catch(()=>report("計測器の設定をローカル履歴に保存できません"));
+    }
+    history.replaceState(null, "", location.pathname+location.search+(hash ? "#"+hash : ""));
   }
   const waves = setupWaves(ports, cells, circuit, analyzer, updateAddress, ()=>render(false));
+  const io = setupIO(circuit,ports,ioSettings,updateAddress,()=>render(),waves.labels,()=>{
+    if (running && (frame!==undefined || timer!==undefined)) run();
+  });
+  if (ioSettings) await io.restore();
+  if (token!==revision) {io.dispose();waves.dispose();circuit.dispose();return;}
   let portLayout = -1, portLabels = -1;
 
   function render(record = true) {
+    waves.syncIO();
     showTick("tick " + ticks, !running);
     const mode = loading ? "loading" : circuit.eventMode ? "events" : preferRust ? "edited" : "wat";
     if (currentMode !== mode) {
@@ -214,29 +283,30 @@ async function start(width: number, height: number,
       badge.title = tick.title = circuit.eventMode ? "Rust / Wasm" : "WAT";
     }
     const relabel = portLayout !== circuit.layoutRevision || portLabels !== waves.labelRevision;
-    if (!cells.overview) visible.forEach(i => {
-      const { button, side, index, high } = ports[i];
+    visible.forEach(i => {
+      const { button, side, index, high, driven } = ports[i];
       const output = circuit.getOutput(side, index);
-      const flags = Number(high) * 2 + Number(output);
-      if (relabel || previousPorts[i] === -1) describePort(circuit,side,index,button,waves.labels);
-      else if (previousPorts[i] === flags) return;
+      const flags = (driven ? 4 : 0) + Number(high) * 2 + Number(output);
+      const diff = previousPorts[i] ^ flags;
+      if (!relabel && !diff) return;
+      if (relabel || previousPorts[i] < 0 || (diff & 4) || (!driven && (diff & 2)))
+        describePort(circuit,ports[i],waves.labels,waves.watchedInput(button.dataset.pin!));
       previousPorts[i] = flags;
       button.setAttribute("aria-pressed", String(high));
       button.classList.toggle("output", output);
       button.title = button.dataset.description + "  in:" + Number(high) + " out:" + Number(output);
     });
-    if (!cells.overview) {
-      portLayout = circuit.layoutRevision;
-      portLabels = waves.labelRevision;
-    }
+    portLayout = circuit.layoutRevision;
+    portLabels = waves.labelRevision;
     cells.draw();
+    io.draw();
     editor.paintSelection();
     if (record) waves.record(ticks);
     else waves.redraw();
   }
 
   function advance() {
-    circuit.step();
+    io.step();
     ticks++;
     render();
   }
@@ -256,37 +326,44 @@ async function start(width: number, height: number,
   function run() {
     hideWarning();
     stop();
-    if (interval <= 0) {
-      const budget = interval === 0 ? 4 : 8;
+    const speed = io.timing.target() ? 0 : interval;
+    io.timing.reset();
+    if (speed <= 0) {
       const batch = () => {
         // Reserve time for drawing. A large circuit may need the entire
         // simulation budget for a single step, including its wave samples.
         const start = performance.now();
-        const limit = -interval || (circuit.eventMode ? 65535 : 256);
+        const due = io.limit();
+        const budget = speed === 0 && due === undefined ? 4 : 8;
+        const limit = Math.min(due ?? Infinity, -speed || (circuit.eventMode || due !== undefined ? 65535 : 256));
+        const before = ticks;
         for (let i = 1; i <= limit; i++) {
-          circuit.step();
+          io.step();
           waves.record(++ticks, false);
           const elapsed = performance.now() - start;
           if (elapsed + elapsed / i >= budget) break;
         }
-        render(false);
+        io.timing.consume(ticks-before);
+        if (ticks!==before) render(false);
         frame = requestAnimationFrame(batch);
       };
       frame = requestAnimationFrame(batch);
     } else {
       timer = window.setInterval(() => {
-        circuit.step();
+        if (io.limit()===0) return;
+        io.step();
+        io.timing.consume(1);
         waves.record(++ticks, false);
         if (pending) return;
         pending = true;
         frame = requestAnimationFrame(() => { pending = false; render(false); });
-      }, interval);
+      }, speed);
     }
     play.textContent = "stop";
     step.disabled = true;
   }
 
-  dispose = () => { request++; hideWarning(); stop(); cells.dispose(); waves.dispose(); circuit.dispose(); };
+  dispose = () => { request++; hideWarning(); stop(); io.dispose(); cells.dispose(); waves.dispose(); circuit.dispose(); };
   const whole = {x:0, y:0, w:width, h:height};
   function snapshot(area = whole): Design {
     const {x, y, w, h} = area;
@@ -313,7 +390,7 @@ async function start(width: number, height: number,
     if (large) {
       checkpoint.disabled = true;
       share.title = "大規模回路は .ncg2dlut で共有";
-      history.replaceState(null, "", location.pathname + location.search);
+      updateAddress();
       return;
     }
     const bytes = binary.encode(snapshot());
@@ -420,6 +497,7 @@ async function start(width: number, height: number,
     hideWarning();
     circuit.reset();
     for (const port of ports) port.high = false;
+    io.reset();
     ticks = 0;
     waves.clear();
     render();
@@ -520,8 +598,11 @@ async function open(source?: File) {
   try {
     const [, binary] = await api;
     const query = params();
+    // An example is a new project. Existing project links always take precedence.
+    const sample = !source && !query.has("l") && !query.has("c") && query.get("example")
+      ? (await import("./examples.ts")).openExample(query.get("example")!) : undefined;
     const large = source && source.size > historyBytes;
-    const small = large ? undefined :
+    const small = large ? undefined : sample?.design ??
       binary.decode(source ? new Uint8Array(await source.arrayBuffer())
         : query.has("c") ? await unpack("#c=" + query.get("c")) : await localBytes(query.get("l")));
     const design = small ?? await fileDimensions(source!);
@@ -530,11 +611,14 @@ async function open(source?: File) {
       refreshLink();
       return;
     }
-    if (!large) persist = workspace(source ? null : query.get("l"), report);
-    await start(design.width, design.height, undefined, small ?? source, source ? null : query.get("a"));
+    if (!large) persist = workspace(source ? null : query.get("l"), report, sample?.name);
+    await start(design.width, design.height, undefined, small ?? source,
+      source ? null : sample?.analyzer ?? query.get("a"), source ? null : sample?.io ?? query.get("io"));
+    if (welcome.open) welcome.close("open");
   } catch (error) {
     if (id !== revision) return;
     fail(error);
+    if (welcome.open) return;
     if (!refreshLink) await start(8, 5);
     else refreshLink();
   }
@@ -543,14 +627,23 @@ document.querySelector<HTMLButtonElement>("#open")!.onclick = () => file.click()
 file.onchange = () => {
   const source = file.files?.[0];
   file.value = "";
-  if (source) void open(source);
+  if (source && /\.bundle$/i.test(source.name)) void browse(source);
+  else if (source) void open(source);
 };
-window.addEventListener("hashchange", () => {
-  if ((params().has("c") || params().has("l"))) void open();
+window.addEventListener("hashchange", event => {
+  if (examplesRequested()) {
+    // Opening the gallery in a running editor must preserve its share URL.
+    history.replaceState(null, "", event.oldURL);
+    exampleButton.click();
+    return;
+  }
+  if (hasProject(params())) {
+    void open();
+  }
 });
 share.disabled = true;
 const download = document.querySelector<HTMLButtonElement>("#bundle")!;
-let receiving: Promise<void> | undefined;
+let receiving: Promise<ReturnType<typeof import("./receive.ts").setupReceive>> | undefined;
 download.onclick = async () => {
   download.disabled = true;
   try {
@@ -563,14 +656,37 @@ download.onclick = async () => {
   } catch (error) { window.alert(String(error)); }
   finally { download.disabled = false; }
 };
-document.querySelector<HTMLButtonElement>("#versions")!.onclick = async () => {
+async function browse(bundle?: File) {
   try {
     const [[,codec], ui] = await Promise.all([api, import("./projects.ts")]);
     download.disabled = !synced || !params().has("l");
-    await ui.browse(codec, params().get("l"), () => synced);
+    const saved = () => synced || welcome.open;
+    await ui.browse(codec, params().get("l"), saved);
     receiving ??= Promise.all([api, import("./receive.ts")]).then(([[, codec], ui]) =>
-      ui.setupReceive(codec, () => synced));
-    await receiving;
+      ui.setupReceive(codec, saved));
+    await (await receiving)(bundle);
   } catch (error) { fail(error); }
-};
-((params().has("c") || params().has("l")) ? open() : start(8, 5)).catch(fail);
+}
+versions.onclick = () => void browse();
+if (!location.search && !location.hash) {
+  // Browsing the catalog should not create an empty revision.
+  document.querySelector<HTMLButtonElement>("#welcome-examples")!.onclick = () => exampleButton.click();
+  document.querySelector<HTMLButtonElement>("#welcome-history")!.onclick = () => versions.click();
+  document.querySelector<HTMLButtonElement>("#welcome-file")!.onclick = () => file.click();
+  welcome.onclose = () => {
+    if (welcome.returnValue === "open") return;
+    const size = new FormData(document.querySelector<HTMLFormElement>("#welcome-size")!);
+    const task = welcome.returnValue === "blank"
+      ? start(Number(size.get("width")), Number(size.get("height")), undefined, null)
+      : start(8, 5);
+    task.catch(fail);
+  };
+  welcomeScreen(welcome);
+} else if (examplesRequested()) {
+  document.querySelector("#examples")!.addEventListener("close", () => {
+    if (!refreshLink && examplesRequested()) start(8, 5).catch(fail);
+  }, {once:true});
+  exampleButton.click();
+} else {
+  (hasProject(params()) ? open() : start(8, 5, undefined, undefined, params().get("a"))).catch(fail);
+}

@@ -3,6 +3,7 @@ import { connections } from "./ports.ts";
 import { splitLabels, labelSuffix } from "./analyzer.ts";
 import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
 import { speedPosition, speedValue } from "./speed.ts";
+import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
 import { createCircuit } from "./circuit.ts";
 import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
 import { overviewPixels } from "./paint.ts";
@@ -14,6 +15,30 @@ function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label);
 }
 
+const period = timebase(62.5, "ns");
+check(period.ps === 62500 && period.hz === 16000000 && period.key === "ns-62_5", "decimal period");
+check(timebase(125, "us").hz === timebase(8000, "hz").hz, "period units");
+for (const [value, unit] of [[-1,"ns"],[0,"ms"],[1001,"ms"],[0.9,"ns"],[1.5,"hz"],[NaN,"us"]] as const) {
+  let rejected = false;
+  try { timebase(value, unit); } catch { rejected = true; }
+  check(rejected, "bad timebase");
+}
+const paced = new TickPacer(8192);
+let total = 0;
+for (let i=0; i<=600; i++) {
+  const ticks = paced.limit(i * 1000 / 60);
+  total += ticks;
+  paced.consume(ticks);
+}
+check(Math.abs(total - 81920) <= 1 && paced.limit(16000) <= 820, "fractional ticks and bounded catch-up");
+paced.reset();
+check(paced.limit(17000) === 0, "reset tick credit");
+const audio = new AudioPacer();
+audio.reset(0);
+const slowed = audio.rate(0.1, 0.05, 0);
+check(slowed >= 0.45 && slowed <= 0.5, "audio slows under load");
+check(audio.rate(0.4, 0.21, 0.12) > slowed, "audio speed recovers");
+check(audio.rate(0.5, 0.22, 0) === 0.25 && audio.rate(1.5, 0.22, 0) === 1, "pitch compensation limits and resume");
 const samples = new Samples();
 const aliases = new Map([["iL3","TX!!:a+b&1"],["o1-3R","信号!"]]);
 const parsed = splitLabels("1.32" + labelSuffix(aliases));
@@ -56,6 +81,14 @@ check(resized.initial === undefined && !resized.source && resized.order.join() =
   "discard out-of-range signals and duplicates");
 check(readAnalyzer("bad", 8, 5).follow && readAnalyzer("1.32.1-2.0", 8, 5).follow,
   "malformed config fallback");
+check(readAnalyzer("",8,5).followIO, "follow active I/O by default");
+const ioSettings = readAnalyzer("1.32.1-1.1.riL2.aoR1.aiL2.iL3.p2", 8, 128);
+check(ioSettings.followIO && ioSettings.page === 2 && ioSettings.source === "iL2" &&
+  ioSettings.order.slice(0,3).join() === "oR1,iL2,iL3" && ioSettings.unpinned.size === 2 &&
+  !ioSettings.unpinned.has("iL3"), "automatic I/O order, pins and page");
+check(readAnalyzer("1.32.1-1.1.riL3",8,5).source === "iL3", "trigger on implicit I/O");
+const manual = readAnalyzer("1.32.1-1.5.riL3",8,5);
+check(manual.follow && !manual.followIO && !manual.source, "independent automatic groups");
 check(triggered("r",0,1) && !triggered("f",0,1) && triggered("f",1,0) && !triggered("r",1,0) &&
   triggered("b",0,1) && triggered("b",1,0) && !triggered("b",0,0) && !triggered("b",undefined,1),
   "edge trigger");

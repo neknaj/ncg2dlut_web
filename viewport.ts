@@ -15,11 +15,11 @@ export class Cells extends Map<number, HTMLButtonElement> {
   bind(fn: Bind) { this.bindings.push(fn); }
   onRemove = (_button: HTMLButtonElement) => {};
   afterMount = () => {};
-  onBounds = (_left: number, _top: number, _right: number, _bottom: number) => {};
+  onBounds = (_left: number, _top: number, _right: number, _bottom: number, _target: HTMLElement | null) => {};
   describe = (_button: HTMLButtonElement, _index: number) => {};
   draw = () => {};
   dispose = () => {};
-  edit = () => {};
+  edit = (_target?: HTMLElement) => {};
   overview = false;
   detailed = false;
   relabel = (_index: number) => {};
@@ -58,15 +58,15 @@ export class Cells extends Map<number, HTMLButtonElement> {
       const key = [left, top, right, bottom, pitch, devicePixelRatio].join();
       if (bounds === key) return;
       bounds = key;
+      this.onBounds(left, top, right, bottom, !this.overview ? board : pitch >= 4 ? overview.element : null);
       if (this.overview) {
         const size = segmentSize(pitch, devicePixelRatio);
         // The one-pixel map is already bounded by the circuit size.
         overview.resize(size === 1 && width * height <= 4194304 ? {x:0, y:0, cols:width, rows:height, size} :
           {x:left, y:top, cols:right-left, rows:bottom-top, size}, pitch);
-        this.draw();
+        render();
         return;
       }
-      this.onBounds(left, top, right, bottom);
       const wasDetailed = this.detailed;
       this.detailed = pitch >= 4 * normal;
       layer.resize(left, top, right - left, bottom - top, pitch, this.detailed);
@@ -95,7 +95,8 @@ export class Cells extends Map<number, HTMLButtonElement> {
     };
 
     const fitSize = () => fitPitch(view.offsetWidth, view.offsetHeight, width + 2, height + 2);
-    const adjust = (size: number, mode: "fit" | "center" | "pointer" = "center", event?: MouseEvent) => {
+    const adjust = (size: number, mode: "fit" | "center" | "pointer" = "center",
+        event?: Pick<MouseEvent, "clientX" | "clientY">) => {
       if (!size) return;
       const preview = overview.element;
       const rect = view.getBoundingClientRect();
@@ -113,6 +114,8 @@ export class Cells extends Map<number, HTMLButtonElement> {
       board.hidden = this.overview;
       preview.hidden = !this.overview;
       if (this.overview) {
+        preview.style.setProperty("--pitch", pitch + "px");
+        preview.classList.toggle("tiny", pitch < 20);
         preview.style.width = (width + 2) * pitch + "px";
         preview.style.height = (height + 2) * pitch + "px";
       } else {
@@ -147,8 +150,14 @@ export class Cells extends Map<number, HTMLButtonElement> {
       if (fitting) adjust(size, "fit");
       else refresh();
     };
-    this.edit = () => { if (this.overview) adjust(normal); };
-    overview.element.onclick = e => adjust(normal, "center", e);
+    this.edit = target => {
+      if (!this.overview) return;
+      const r = target?.getBoundingClientRect();
+      adjust(normal, "center", r ? {clientX:r.x+r.width/2,clientY:r.y+r.height/2} : undefined);
+    };
+    overview.element.onclick = e => {
+      if (!(e.target as Element).closest(".port")) adjust(normal, "center", e);
+    };
     fit.onclick = () => adjust(fitSize(), "fit");
     reset.onclick = () => adjust(normal);
     smaller.onclick = () => adjust(changePitch(requested, -.5, minimum));

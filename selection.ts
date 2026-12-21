@@ -93,7 +93,7 @@ export function selectRange(cells: import("./viewport.ts").Cells, width: number,
     b.onclick = () => execute(b.dataset.op as Operation);
   });
   document.onkeydown = event => {
-    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (event.target instanceof Element && event.target.closest("dialog, [popover], #io-panel, input, textarea, select, [contenteditable]")) return;
     if (event.altKey || event.shiftKey || event.repeat || document.querySelector(".picking")) return;
     const shortcuts: Record<string, Operation> = { c: "copy", x: "cut", v: "paste" };
     const op = event.ctrlKey || event.metaKey ? shortcuts[event.key.toLowerCase()] :

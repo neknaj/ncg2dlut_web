@@ -85,5 +85,5 @@ export function speedControl(onChange: (value: number) => void) {
     drag = undefined;
     set(value, speedPosition(value));
   };
-  set(0);
+  set(Number(new URLSearchParams(location.search).get("delay")));
 }

@@ -21,7 +21,13 @@
 <body>
   <main>
     <aside>
-      <h1>NCG 2D LUT</h1>
+      <div class="app-title">
+        <h1>NCG 2D LUT</h1>
+        <div id="start-tools">
+          <button id="examples-open" aria-haspopup="dialog" aria-controls="examples" title="Open example">作例一覧</button>
+          <button id="new-tab" title="新しいタブで開始画面を開く">new</button>
+        </div>
+      </div>
       <div class="sim-title">
         <label>実行 <select id="runtime" aria-label="実行方式">
           <option value="events">Rust</option>
@@ -44,6 +50,7 @@
           <input id="delay" type="number" min="0" max="500" value="0" aria-label="実行速度の値" title="0で自動実行">
           <select id="delay-unit" aria-label="実行速度の単位"><option>ms/tick</option><option>tick/frame</option></select>
         </div>
+        <div id="synced-speed" hidden><span></span> <button id="manual-speed">手動に戻す</button></div>
       </div>
       <h2>cell <span id="selected"></span></h2>
       <div class="presets" role="group" aria-label="セル全体のプリセット">
@@ -86,8 +93,9 @@
         <div class="files">
           <span id="file-mode" hidden>大規模回路・手動保存</span>
           <label>回路名 <input id="project-name" maxlength="80" placeholder="無題の回路" disabled></label>
-          <button id="versions">履歴・分岐</button><button id="checkpoint">メモを残す</button>
-          <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bin,application/octet-stream">
+          <button id="io-open" aria-controls="io-panel">I/O</button>
+          <button id="versions" aria-haspopup="dialog" aria-controls="history">履歴・分岐</button><button id="checkpoint">メモを残す</button>
+          <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bundle,.bin,application/octet-stream">
           <button id="save">保存</button><button id="share">URLをコピー</button>
           <a href="https://github.com/neknaj/ncg2dlut_web">GitHub</a>
         </div>
@@ -119,6 +127,8 @@
       <div id="wave">
         <div class="wave-tools">
           <button id="toggle-wave" aria-expanded="true">波形 ▾</button>
+          <label title="LUT が使用する外周入力と、HIGH を出力できる外周出力を追跡"><input id="follow-io" type="checkbox" checked>有効な I/O</label>
+          <select id="io-page" aria-label="表示する I/O の範囲" hidden></select>
           <label><input id="follow-cell" type="checkbox" checked>選択セルの出力</label>
           <select id="add-wave"></select>
           <button id="cancel-wave" hidden>選択をやめる</button>
@@ -148,7 +158,84 @@
       </div>
     </div>
   </main>
-  <div id="decode-options" popover>
+  <dialog id="welcome" aria-labelledby="welcome-heading">
+    <form method="dialog" class="history-heading"><h2 id="welcome-heading">NCG 2D LUT</h2><button value="wire">閉じる</button></form>
+    <p>2次元のグリッドに論理回路を組むシミュレーター。各セルは上下左右の4入力から真理値表（LUT）で4方向の出力を決める。信号は1 tick に1マス進む。</p>
+    <div class="welcome-columns">
+      <section>
+        <h3>新しい回路</h3>
+        <form method="dialog" id="welcome-size">
+          <label>幅 <input name="width" type="number" min="1" max="8192" value="8" required></label>
+          <label>高さ <input name="height" type="number" min="1" max="8192" value="5" required></label>
+          <button value="blank">作成</button>
+        </form>
+        <div class="welcome-actions">
+          <button id="welcome-examples" aria-haspopup="dialog">作例一覧</button>
+          <button id="welcome-file">ファイルを開く</button>
+        </div>
+        <small>.ncg2dlut　回路　／　.bundle　履歴付き回路</small>
+        <h3>チュートリアル 第0回　配線</h3>
+        <p>青いスイッチを押すと、8 tick 後に右端の出力が変わる。</p>
+        <div id="wire-demo">
+          <button type="button" aria-pressed="false" disabled aria-label="配線の入力"></button>
+          <span></span><output aria-label="配線の出力">0</output>
+        </div>
+        <p>セルを選び、出力の向きごとにルールを設定する。下の波形で入出力の変化を確認できる。</p>
+        <form method="dialog"><button value="wire">この配線を編集する</button></form>
+      </section>
+      <section>
+        <h3>このブラウザーの回路</h3>
+        <div class="project-filter">
+          <input id="recent-search" type="search" placeholder="回路名で検索" aria-label="最近の回路を検索">
+          <select id="recent-order" aria-label="最近の回路の並べ替え"></select>
+        </div>
+        <div id="recent-projects">読み込み中…</div>
+        <button id="welcome-history" aria-haspopup="dialog">すべての回路・履歴・分岐</button>
+      </section>
+    </div>
+    <div id="welcome-error" role="alert"></div>
+  </dialog>
+  <dialog id="examples" aria-labelledby="examples-heading">
+    <form method="dialog" class="history-heading"><strong id="examples-heading">作例一覧　Open example</strong><button>閉じる</button></form>
+    <p>回路と I/O 設定を新しいタブで開く。reset で先頭から再生する。</p>
+    <div id="example-list"></div>
+  </dialog>
+  <section id="io-panel" hidden>
+    <div id="io-bar"><strong>I/O</strong><span id="io-title"></span><button id="io-hide" title="接続を保って閉じる">閉じる</button></div>
+    <details id="io-config" open>
+      <summary>機器とピン設定</summary>
+      <form id="io-form">
+        <select id="io-kind" aria-label="接続する機器"></select>
+        <div id="io-fields"></div>
+        <div id="io-time">
+          <label for="io-period">1 tick</label>
+          <input type="number" id="io-period" step="any" min="0" placeholder="任意">
+          <select id="io-time-unit" aria-label="時間基準の単位">
+            <option value="ns">ns</option><option value="us">µs</option>
+            <option value="ms">ms</option><option value="hz">tick/s</option>
+          </select>
+        </div>
+        <p id="io-help"></p>
+        <p>U 上・R 右・D 下・L 左。ピン欄を選んで盤面の外周をクリック。</p>
+        <button>接続</button> <button type="button" id="io-off">切断</button>
+        <div id="io-error" role="alert"></div>
+      </form>
+    </details>
+    <div id="io-timing" hidden>
+      <span id="io-time-value"></span>
+      <button id="io-sync" type="button" aria-pressed="false">速度を自動調整</button>
+      <small id="io-actual"></small>
+    </div>
+    <form id="io-reference" hidden>
+      <span id="io-cycle"></span>
+      <label><input id="io-rate" type="number" required step="any" min="0.001" max="1000000000">
+        <span id="io-rate-unit"></span>
+      </label>
+      <button>合わせる</button>
+    </form>
+    <div id="io-monitor"></div>
+  </section>
+  <div id="decode-options" popover role="dialog" aria-labelledby="decode-title">
     <div class="history-heading"><strong id="decode-title">デコード</strong><button popovertarget="decode-options" popovertargetaction="hide">閉じる</button></div>
     <div id="decode-lines"></div>
     <label id="decode-timebase">時間基準 <input type="number" id="decode-hz" min="0" step="any" placeholder="未指定"> tick/s</label>
@@ -170,11 +257,21 @@
     <div class="history-body">
       <section>
         <h3>プロジェクト</h3>
-        <input id="project-search" type="search" placeholder="回路名で検索" aria-label="回路名で検索">
+        <div class="project-filter">
+          <input id="project-search" type="search" placeholder="回路名で検索" aria-label="回路名で検索">
+          <select id="project-order" aria-label="プロジェクトの並べ替え"></select>
+        </div>
+        <button id="project-bin" aria-pressed="false">ごみ箱</button>
         <div id="projects"></div>
+        <div id="project-actions">
+          <button id="trash-project">ごみ箱に移動</button>
+          <button id="restore-project" hidden>復元</button>
+          <button id="delete-project" hidden>完全に削除</button>
+        </div>
       </section>
       <section>
         <div class="history-heading"><h3 id="history-name">履歴</h3><span id="revision-count"></span></div>
+        <label id="branch-nav" hidden>分岐の先頭へ <select id="branch-tip"></select></label>
         <div id="entries" aria-busy="true"></div>
         <div class="history-heading">
           <button id="newer">新しい版へ</button><span id="history-page"></span><button id="older">古い版へ</button>
@@ -182,8 +279,14 @@
       </section>
       <section>
         <h3 id="selected-version">選択した版</h3>
-        <canvas id="version-map" width="480" height="260" aria-label="保存した回路の配置"></canvas>
+        <div id="version-map" tabindex="0" aria-label="保存した回路の配置"></div>
+        <div class="map-scale">
+          <button type="button" id="map-fit">全体</button>
+          <button type="button" id="map-normal">100%</button>
+          <span id="map-zoom"></span>
+        </div>
         <div id="version-caption"></div>
+        <div id="version-parents"></div>
         <a id="open-version" target="_blank" rel="noopener">この版を別タブで開く ↗</a>
         <div class="history-actions">
           <button id="branch-version">この版から分岐</button>
@@ -203,7 +306,7 @@
     <button type="button" id="bundle">編集中のプロジェクトの全履歴を保存 (.bundle)</button>
     <fieldset id="receive">
       <legend>Git Bundle を取り込む</legend>
-      <input type="file" id="incoming" accept=".bundle">
+      <input type="file" id="incoming" accept=".bundle"><span id="bundle-name"></span>
       <label>ブランチ <select id="ref"></select></label>
       <select id="strategy" aria-label="取込方法">
         <option value="new">新規プロジェクト</option>
@@ -216,7 +319,10 @@
     </fieldset>
     </details>
   </dialog>
-  <div id="paused-warning" role="status" hidden>シミュレーション停止中<br>入力は step または run で伝搬します</div>
+  <div id="paused-warning" role="status" hidden>
+    <strong></strong><br><span></span>
+    <button hidden>接続設定を開く</button>
+  </div>
   <div popover id="signal-menu"></div>
   <script type="module" src="./main.ts"></script>
 </body>

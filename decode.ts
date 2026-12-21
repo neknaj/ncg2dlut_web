@@ -31,7 +31,7 @@ function transaction(data:Int16Array) {
 }
 
 let init: Promise<Engine> | undefined;
-function load() {
+export function loadDecoder() {
   return init ??= import("./decoder/pkg/decoder.js").then(async api => {
     await api.default();
     return api;
@@ -176,7 +176,7 @@ export function setupDecoder(saved:string | undefined, changed:()=>void) {
     refresh();
     changed();
   };
-  void load().then(engine=>{api=engine;refresh();},()=>{
+  void loadDecoder().then(engine=>{api=engine;refresh();},()=>{
     if (!disposed) show("デコーダー読込失敗");
   });
 

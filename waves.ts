@@ -1,14 +1,14 @@
-import type { Circuit, Side } from "./circuit.ts";
+import type { Circuit } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
 import { readout } from "./readout.ts";
 import { setupDecoder } from "./decode.ts";
-import { automatic, cellIndex, defaultCount, labelSuffix, moved, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
+import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
+import { portConnections, type Port } from "./ports.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
 type Signal = { id: string; label: string; input: boolean; read(): number };
-type Port = { button: HTMLButtonElement; side: Side; index: number; high: boolean };
 const height = 32, axisHeight = 18;
-const groupSize = 4, minColumnWidth = 500;
+const groupSize = 4, minColumnWidth = 440;
 
 export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, circuit: Circuit,
     settings: string | null | undefined, changed: () => void, labelsChanged:()=>void) {
@@ -34,6 +34,13 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   const picker = document.querySelector<HTMLSelectElement>("#add-wave")!;
   const menu = document.querySelector<HTMLElement>("#signal-menu")!;
   const follow = document.querySelector<HTMLInputElement>("#follow-cell")!;
+  const followIO = document.querySelector<HTMLInputElement>("#follow-io")!;
+  const ioPage = document.querySelector<HTMLSelectElement>("#io-page")!;
+  followIO.checked = config.followIO;
+  let page = config.page;
+  let connected: Signal[] = [];
+  let shownIO: Signal[] = [];
+  let ioRevision = -1;
   follow.checked = config.follow;
   type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void };
   const active = new Map<string, Trace>();
@@ -77,9 +84,18 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       }
       traces.style.gridTemplateColumns = columns ? `repeat(${columns}, minmax(0,1fr))` : "";
     }
-    traces.querySelectorAll<HTMLElement>(".trace").forEach((row, i) => {
-      const group = Math.floor(i / groupSize);
-      const y = Math.floor(group / columns) * groupSize + i % groupSize;
+    const rows = Array.from(traces.querySelectorAll<HTMLElement>(".trace"));
+    // Use the next column for a complete selected-cell group if it would
+    // otherwise be split across two columns by a short I/O group.
+    const isSelected = (row: HTMLElement) => !!row.dataset.key?.startsWith("s");
+    const start = rows.findIndex(isSelected);
+    const grouped = columns > 1 && start > 0 && start + groupSize <= rows.length &&
+      rows.slice(start, start + groupSize).every(isSelected);
+    const pad = grouped ? (groupSize - start % groupSize) % groupSize : 0;
+    rows.forEach((row, i) => {
+      const slot = i >= start ? i + pad : i;
+      const group = Math.floor(slot / groupSize);
+      const y = Math.floor(group / columns) * groupSize + slot % groupSize;
       row.style.gridArea = (y + 2) + " / " + (group % columns + 1);
     });
   }
@@ -193,22 +209,35 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     toggle.textContent = open ? "波形 ▾" : "波形 ▸";
   }
 
+  function pin(signal: Signal) {
+    pinned.add(signal.label);
+    if (order.includes(signal.id)) return;
+    if (shownIO.includes(signal)) order = orderedKeys();
+    else order.push(signal.id);
+  }
+
+  function updateInput(signal: Signal) {
+    if (signal.input && portsById.has(signal.id)) {
+      labelRevision++;
+      labelsChanged();
+    }
+  }
+
   function updateButton(label: string) {
     const button = active.get(label)!.row.querySelector("button")!;
     const fixed = pinned.has(label);
     button.textContent = fixed ? "×" : "＋";
-    button.title = label + (fixed ? (followed.has(label) ? " の固定を解除" : " を削除") : " を固定");
+    const automaticRow = followed.has(label) || shownIO.some(s=>s.label===label);
+    button.title = label + (fixed ? (automaticRow ? " の固定を解除" : " を削除") : " を固定");
     button.setAttribute("aria-label", button.title);
     button.onclick = () => {
-      const id = active.get(label)!.signal.id;
+      const {signal} = active.get(label)!;
       if (fixed) {
         pinned.delete(label);
-        order = order.filter(key => key !== id);
-      } else {
-        pinned.add(label);
-        order.push(id);
-      }
+        if (!shownIO.includes(signal)) order = order.filter(key => key !== signal.id);
+      } else pin(signal);
       refreshSelection();
+      updateInput(signal);
       changed();
     };
   }
@@ -230,7 +259,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     observer.observe(canvas);
     row.appendChild(document.createElement("button"));
     const samples = new Samples();
-    samples.record(signal.read());
+    if (lastTick >= 0) samples.record(signal.read());
     active.set(signal.label, { signal, row, canvas, show, samples });
     return row;
   }
@@ -238,12 +267,12 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   function append(signal: Signal) {
     if (pinned.has(signal.label)) return;
     expand(true);
-    pinned.add(signal.label);
-    order.push(signal.id);
+    pin(signal);
     ensureRow(signal);
     refreshSelection();
+    updateInput(signal);
     changed();
-    traces.scrollTop = followed.has(signal.label) ? 0 : traces.scrollHeight;
+    active.get(signal.label)!.row.scrollIntoView({block:"nearest"});
   }
 
   const board = document.querySelector<HTMLElement>("#cells")!;
@@ -301,7 +330,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   expand(!config.collapsed);
   const portsById = new Map(boundary.map(s => [s.id, s]));
   for (const id of order) {
-    if (automatic.includes(id)) continue;
+    if (automatic.includes(id) || config.unpinned.has(id)) continue;
     const i = cellIndex(id.slice(1,-1), circuit.width, circuit.height);
     const signal = i === undefined ? portsById.get(id) : cellSignals(i).find(s => s.id === id);
     if (signal) {
@@ -310,21 +339,28 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     }
   }
 
+  function orderedKeys() {
+    // In the default order the URL only needs the I/O toggle. Materialize
+    // individual keys when the user drags an automatic row.
+    const explicit = new Set(order);
+    return [...shownIO.map(s=>s.id).filter(id=>!explicit.has(id)),...order];
+  }
   function arrange() {
     const rows = new Map<string, HTMLElement>();
     for (const {row} of active.values()) rows.set(row.dataset.key!, row);
-    for (const key of order) {
+    const keys = orderedKeys();
+    for (const key of keys) {
       const row = rows.get(key);
       if (row) traces.append(row);
     }
     trigger.replaceChildren(new Option("トリガーなし", ""));
-    for (const key of order) {
+    for (const key of keys) {
       const row = rows.get(key);
       if (row) trigger.add(new Option(row.querySelector("span")!.textContent!, key));
     }
     if (!rows.has(source)) source = "";
     trigger.value = source;
-    decoder.setLines(order.flatMap(key => {
+    decoder.setLines(keys.flatMap(key => {
       const row = rows.get(key);
       if (!row) return [];
       const trace = active.get(row.dataset.signal!)!;
@@ -367,7 +403,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     }
     function move(target?: HTMLElement | null) {
       if (!target || row === target) return;
-      order = moved(order, row.dataset.key!, target.dataset.key!);
+      order = moved(orderedKeys(), row.dataset.key!, target.dataset.key!);
       arrange();
       handle.focus({preventScroll:true});
       changed();
@@ -407,11 +443,49 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     };
   }
 
+  function updateIOPage() {
+    const pages = Math.ceil(connected.length/ioPageSize);
+    page = Math.min(page,Math.max(0,pages-1));
+    ioPage.hidden = !followIO.checked || pages<2;
+    ioPage.replaceChildren();
+    if (!ioPage.hidden) {
+      for (let i=0; i<pages; i++) {
+        const end = Math.min((i+1)*ioPageSize,connected.length);
+        ioPage.add(new Option((i*ioPageSize+1)+"–"+end+" / "+connected.length,String(i)));
+      }
+      ioPage.value = String(page);
+    }
+    shownIO = followIO.checked ? connected.slice(page*ioPageSize,(page+1)*ioPageSize) : [];
+  }
+  function scanIO() {
+    if (ioRevision===circuit.layoutRevision) return false;
+    ioRevision=circuit.layoutRevision;
+    const next:Signal[] = [];
+    ports.forEach(({side,index},i)=>{
+      const {input,output} = portConnections(circuit,side,index);
+      if (input) next.push(boundary[2*i]);
+      if (output) next.push(boundary[2*i+1]);
+    });
+    if (next.length===connected.length && next.every((s,i)=>s===connected[i])) return false;
+    connected=next;
+    return true;
+  }
   function refreshSelection() {
     if (frozen) clear();
     const outputs = follow.checked ? cellSignals(selected).filter(s => !s.input) : [];
     followed = new Set(outputs.map(s => s.label));
-    for (const label of active.keys()) if (!pinned.has(label) && !followed.has(label)) remove(label);
+    const io = new Set(shownIO.map(s=>s.label));
+    if (followIO.checked) {
+      // Do not grow the URL as the user browses pages of automatic rows.
+      order = order.filter(id => {
+        const signal = portsById.get(id);
+        return !signal || pinned.has(signal.label) || io.has(signal.label);
+      });
+    }
+    for (const label of active.keys()) {
+      if (!pinned.has(label) && !followed.has(label) && !io.has(label)) remove(label);
+    }
+    for (const signal of shownIO) ensureRow(signal);
     for (const signal of outputs) ensureRow(signal);
     for (const [label, {signal, row}] of active) {
       row.dataset.key = followed.has(label) ? "s" + signal.id.at(-1) : signal.id;
@@ -423,6 +497,18 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     redraw();
   }
   follow.onchange = () => { refreshSelection(); changed(); };
+  followIO.onchange = () => {
+    if (followIO.checked) scanIO();
+    updateIOPage();
+    refreshSelection();
+    changed();
+  };
+  ioPage.onchange = () => {
+    page = Number(ioPage.value);
+    updateIOPage();
+    refreshSelection();
+    changed();
+  };
   function arm() {
     source = trigger.value;
     triggerLabel = source ? [...active.values()].find(t=>t.row.dataset.key===source)?.signal.label ?? "" : "";
@@ -471,7 +557,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
 
   function selectOnBoard(target?: HTMLButtonElement) {
-    cells.edit();
+    cells.edit(target);
     if (target) document.addEventListener("pointerdown", dismissOutside);
     board.classList.add("picking");
     picker.hidden = true;
@@ -550,20 +636,40 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   return {
     clear, redraw,
     labels,
+    watchedInput(pin: string) {
+      const signal = portsById.get("i"+pin);
+      return !!signal && pinned.has(signal.label);
+    },
     get labelRevision() { return labelRevision; },
     initial: config.initial,
+    syncIO() {
+      if (followIO.checked && scanIO()) {
+        updateIOPage();
+        refreshSelection();
+      }
+    },
     settings() {
       const x = selected % circuit.width + 1, y = Math.floor(selected / circuit.width) + 1;
-      const flags = Number(follow.checked) + 2 * Number(workspace.classList.contains("collapsed"));
+      const flags = Number(follow.checked) + 2 * Number(workspace.classList.contains("collapsed")) +
+        4 * Number(!followIO.checked);
       const extra = decoder.settings()+labelSuffix(labels);
-      if (!extra && flags === 1 && x === 1 && y === Math.min(3,circuit.height) && count === defaultCount &&
+      if (!extra && !page && flags === 1 && x === 1 && y === Math.min(3,circuit.height) && count === defaultCount &&
           !source && order.join() === automatic.join()) return "";
-      return ["1",count,x + "-" + y,flags,edge.value + source,...order].join(".") + extra;
+      const saved = order.map(id=>{
+        const signal=portsById.get(id);
+        return signal && !pinned.has(signal.label) ? "a"+id : id;
+      });
+      if (page) saved.push("p"+page);
+      return ["1",count,x + "-" + y,flags,edge.value + source,...saved].join(".") + extra;
     },
     select(index: number) {
       if (index === selected) return;
       const first = selected === -1;
       selected = index;
+      if (first) {
+        if (followIO.checked) scanIO();
+        updateIOPage();
+      }
       if (follow.checked || first) refreshSelection();
       if (!first) changed();
     },

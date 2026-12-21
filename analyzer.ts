@@ -2,6 +2,7 @@ export const sides = "URDL";
 export const automatic = [...sides].map(d => "s" + d);
 export const sampleLimit = 512;
 export const defaultCount = 32;
+export const ioPageSize = 64;
 
 // Keep the signal ID independent of its alias. A doubled ! is literal.
 export function splitLabels(settings = "") {
@@ -66,23 +67,33 @@ export function readAnalyzer(value: string | null | undefined, width: number, he
   const [version, count, cell, flags, trigger, ...ids] =
     value && value.length <= 8192 ? value.split(".") : [];
   const valid = version === "1" && /^\d{1,3}$/.test(count) &&
-    +count >= 4 && +count <= sampleLimit && /^[0-3]$/.test(flags) &&
+    +count >= 4 && +count <= sampleLimit && /^[0-7]$/.test(flags) &&
     /^[rfb]/.test(trigger) && ids.length <= 512;
   const order = new Set<string>();
-  if (valid) for (const id of ids) {
+  const unpinned = new Set<string>();
+  let page = 0;
+  const boundary = (id:string) => /^[io][URDL][1-9]\d{0,3}$/.test(id) &&
+    Number(id.slice(2)) <= ("UD".includes(id[1]) ? width : height);
+  if (valid) for (const part of ids) {
+    if (/^p\d{1,4}$/.test(part)) { page = Number(part.slice(1)); continue; }
+    const auto = part.startsWith("a");
+    const id = auto ? part.slice(1) : part;
+    if (auto && !boundary(id)) continue;
+    if (auto) unpinned.add(id);
     if (automatic.includes(id)) order.add(id);
-    if (/^[io][URDL][1-9]\d{0,3}$/.test(id) &&
-        Number(id.slice(2)) <= ("UD".includes(id[1]) ? width : height)) order.add(id);
+    if (boundary(id)) order.add(id);
     if (/^[io].+[URDL]$/.test(id) && cellIndex(id.slice(1,-1), width, height) !== undefined) order.add(id);
   }
   for (const key of automatic) order.add(key);
+  const followIO = !valid || !(+flags & 4);
   return {
+    followIO, unpinned, page,
     initial: valid ? cellIndex(cell, width, height) : undefined,
     count: valid ? +count : defaultCount,
     follow: !valid || !!(+flags & 1),
     collapsed: valid && !!(+flags & 2),
     edge: valid && /^[rfb]/.test(trigger) ? trigger[0] : "r",
-    source: valid && order.has(trigger.slice(1)) ? trigger.slice(1) : "",
+    source: valid && (order.has(trigger.slice(1)) || (followIO && boundary(trigger.slice(1)))) ? trigger.slice(1) : "",
     order: [...order],
   };
 }

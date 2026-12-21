@@ -10,6 +10,7 @@ export function setupReceive(codec: Awaited<ReturnType<typeof createBinary>>, sa
   const strategy = document.querySelector<HTMLSelectElement>("#strategy")!;
   const button = document.querySelector<HTMLButtonElement>("#apply-bundle")!;
   const status = document.querySelector<HTMLElement>("#preview")!;
+  const fileName = document.querySelector<HTMLElement>("#bundle-name")!;
   const dialog = document.querySelector<HTMLDialogElement>("#history")!;
   let data: Awaited<ReturnType<typeof importBundle>> | undefined;
   function preview() {
@@ -21,9 +22,9 @@ export function setupReceive(codec: Awaited<ReturnType<typeof createBinary>>, sa
       tip.message.split("\n")[0].slice(0,100), data!.commits.length + " 件の履歴"].join("  ");
   }
   ref.onchange = preview;
-  input.onchange = async () => {
-    const file = input.files?.[0];
+  async function load(file?: File) {
     data = undefined;
+    fileName.textContent = file && file !== input.files?.[0] ? file.name : "";
     ref.replaceChildren();
     button.disabled = true;
     status.textContent = "";
@@ -44,7 +45,8 @@ export function setupReceive(codec: Awaited<ReturnType<typeof createBinary>>, sa
       status.textContent = String(error);
       input.value = "";
     } finally { field.disabled = false; }
-  };
+  }
+  input.onchange = () => void load(input.files?.[0]);
   button.onclick = async () => {
     if (!data) return;
     const mode = strategy.value;
@@ -84,7 +86,19 @@ export function setupReceive(codec: Awaited<ReturnType<typeof createBinary>>, sa
       button.disabled = true;
       status.textContent = "";
       input.value = "";
+      fileName.textContent = "";
     } catch (error) { status.textContent = String(error); }
     finally { field.disabled = false; }
+  };
+  return async (file?: File) => {
+    const local = new URLSearchParams(location.hash.slice(1)).has("l");
+    strategy.disabled = !local;
+    if (!local || file) strategy.value = "new";
+    if (!file) return;
+    input.value = "";
+    field.closest("details")!.open = true;
+    field.scrollIntoView({block:"nearest"});
+    await load(file);
+    if (dialog.open) field.scrollIntoView({block:"nearest"});
   };
 }

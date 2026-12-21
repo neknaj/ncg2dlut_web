@@ -63,6 +63,15 @@ export function fromLut(value: bigint, api: Awaited<ReturnType<typeof loadLut>>)
   return [up, right, down, left].map(mask => known.get(mask) ?? { gate: "LUT", mask });
 }
 
+export function previewGlyph(value:bigint, api:Awaited<ReturnType<typeof loadLut>>) {
+  const {up,right,down,left}=api.decomposeLut(value);
+  return glyph([up,right,down,left],known);
+}
+
+export function wiringOnly(value:bigint, api:Awaited<ReturnType<typeof loadLut>>) {
+  return fromLut(value,api).every(rule=>rule.gate==="BUF" || rule.gate==="LOW");
+}
+
 type Edit =
   | { type: "replace"; rules: Rule[] }
   | { type: "packed"; value: bigint }

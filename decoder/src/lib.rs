@@ -1,5 +1,22 @@
 //! Decode chronological, equally spaced 0/1 samples. No wall-clock timing.
 use wasm_bindgen::prelude::*;
+mod io;
+mod speaker;
+mod stretch;
+
+// The monitor inputs are ideal digital pins. An equal resistor array
+// sums HIGH pins, an R–2R ladder interprets the lowest pin as bit 0.
+fn dac_levels(bits: u8, binary: bool) -> [u8; 256] {
+    let mask = u8::MAX >> (8 - bits.clamp(1, 8));
+    std::array::from_fn(|v| {
+        let value = v as u8 & mask;
+        if binary {
+            value
+        } else {
+            value.count_ones() as u8
+        }
+    })
+}
 
 fn edges(s: &[u8]) -> impl Iterator<Item = usize> + '_ {
     (1..s.len()).filter(|&i| s[i] != s[i - 1])
