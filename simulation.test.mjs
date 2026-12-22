@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {Worker, isMainThread, parentPort, workerData} from "node:worker_threads";
 import {createCircuit} from "./circuit.ts";
-import {simulate} from "./event-frame.ts";
+import {loadEvents, simulate} from "./event-frame.ts";
 import {createTools} from "./selection.ts";
 import {transformSession} from "./selection-task.ts";
 
@@ -15,6 +15,30 @@ if (!isMainThread) {
   parentPort.on("message",data=>self.onmessage({data}));
 } else {
   globalThis.location=new URL("./public/index.html",import.meta.url);
+  {
+    // Older browsers can reject SIMD while the portable module remains
+    // usable. Run the same tick through both large-board artifacts.
+    const fetch=globalThis.fetch, paths=[];
+    let simd=false;
+    globalThis.fetch=async url=>{
+      const dir=new URL(url).pathname.split("/").at(-2);
+      paths.push(dir);
+      if (dir==="rs-simd" && !simd) throw new WebAssembly.CompileError("unsupported SIMD");
+      return new Response(await readFile(url),{headers:{"Content-Type":"application/wasm"}});
+    };
+    try {
+      for (simd of [false,true]) {
+        const Engine=await loadEvents(true);
+        const grid=new Engine(257,256,new BigUint64Array(257*256).fill(0xffffffffffffffffn));
+        grid.stepN(2);
+        assert.equal(grid.getState(257,256),15);
+        grid.free();
+      }
+      assert.deepEqual(paths,["rs-simd","rs-large","rs-simd"]);
+    } finally {
+      globalThis.fetch=fetch;
+    }
+  }
   globalThis.Worker=class extends Worker {
     closed=false;
     constructor(url) {

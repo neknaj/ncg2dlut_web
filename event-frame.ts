@@ -8,11 +8,17 @@ export interface Events {
 }
 export type EventFactory = new (w: number, h: number, luts: BigUint64Array) => Events;
 
-export async function loadEvents(large = false, base = location.href): Promise<EventFactory> {
-  const url = new URL(large ? "./rs-large/events.js" : "./rs/events.js", base);
+async function loadEngine(dir:string, base:string): Promise<EventFactory> {
+  const url = new URL("./"+dir+"/events.js", base);
   const module = await import(/* @vite-ignore */ url.href);
   await module.default();
   return module.EventCircuit;
+}
+
+export function loadEvents(large = false, base = location.href): Promise<EventFactory> {
+  if (!large) return loadEngine("rs",base);
+  // A browser without SIMD can still run the large Rust event engine.
+  return loadEngine("rs-simd",base).catch(()=>loadEngine("rs-large",base));
 }
 
 export type Command = {
