@@ -64,6 +64,39 @@ export class Samples {
     this.revision++;
   }
 
+  // A complete batch replaces the ring. Transpose its column in two
+  // contiguous runs so the inner loop needs no wrap or capacity checks.
+  replaceWindow(matrix:Uint8Array, start:number, stride:number,
+      slot:number | undefined, maskOrInput:number) {
+    if (slot===undefined) {
+      if (this.run===sampleLimit && this.last===maskOrInput) return;
+      this.data.fill(maskOrInput);
+      this.last=maskOrInput;
+      this.run=sampleLimit;
+    } else {
+      if (!stride || slot<0 || slot>=stride) throw new RangeError("Invalid probe column");
+      let i=0;
+      let changed=Number(this.head!==0 || this.length!==sampleLimit);
+      for (let pos=start+slot;pos<matrix.length;pos+=stride) {
+        const bit=Number((matrix[pos]&maskOrInput)!==0);
+        changed|=this.data[i]^bit;
+        this.data[i++]=bit;
+      }
+      for (let pos=slot;pos<start;pos+=stride) {
+        const bit=Number((matrix[pos]&maskOrInput)!==0);
+        changed|=this.data[i]^bit;
+        this.data[i++]=bit;
+      }
+      if (!changed) return;
+      this.last=this.data[sampleLimit-1];
+      this.run=1;
+      while (this.run<sampleLimit && this.data[sampleLimit-1-this.run]===this.last) this.run++;
+    }
+    this.length=sampleLimit;
+    this.head=0;
+    this.revision++;
+  }
+
   // Chronological snapshot for protocol decoders, including ring wrap.
   snapshot() {
     if (!this.head) return this.data.slice(0, this.length);
@@ -172,16 +205,16 @@ export class ProbeWindow {
 
   // A boundary input is held throughout a synchronous batch.
   replay(samples:Samples, slot:number | undefined, maskOrInput:number) {
+    if (this.length===sampleLimit) {
+      samples.replaceWindow(this.data,this.next,this.stride,slot,maskOrInput);
+      return;
+    }
     if (slot===undefined) {
       for (let k=0;k<this.length;k++) samples.record(maskOrInput);
       return;
     }
-    let i=(this.length===sampleLimit ? this.next : 0)+slot;
-    for (let k=0;k<this.length;k++) {
+    for (let k=0,i=slot;k<this.length;k++,i+=this.stride)
       samples.record(Number((this.data[i]&maskOrInput)!==0));
-      i+=this.stride;
-      if (i>=this.data.length) i=slot;
-    }
   }
 }
 

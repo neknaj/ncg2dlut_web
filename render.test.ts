@@ -48,6 +48,40 @@ for (const stride of [0,1,3,64]) {
   }
 }
 
+// Repeating the same complete window should preserve the rendered trace.
+// A paused edit and a short frame must still use the most recent tick.
+{
+  const window=new ProbeWindow(Uint16Array.of(1,1));
+  const samples=new Samples();
+  const values=Uint8Array.from({length:sampleLimit},(_,i)=>i%2 ? 8 : 0);
+  window.append(sampleLimit,values);
+  window.replay(samples,0,8);
+  const revision=samples.revision;
+  window.replay(samples,0,8);
+  check(samples.revision===revision && samples.at(0)===0 && samples.at(-1)===1,
+    "identical probe replay preserves revision");
+  window.append(1,Uint8Array.of(0));
+  window.replay(samples,0,8);
+  check(samples.revision===revision+1 && samples.at(0)===1 && samples.at(-1)===0,
+    "rolling a full window by a single tick");
+  samples.record(1,true);
+  window.clear();
+  window.append(1,Uint8Array.of(0));
+  window.replay(samples,0,8);
+  check(samples.at(0)===0 && samples.at(-2)===1 && samples.at(-1)===0,
+    "paused edit and append after complete replay");
+  window.append(sampleLimit-1,new Uint8Array(sampleLimit-1));
+  window.replay(samples,undefined,1);
+  const held=samples.revision;
+  window.replay(samples,undefined,1);
+  samples.record(1);
+  check(samples.revision===held && samples.snapshot().every(bit=>bit===1),
+    "repeated held input over a complete window");
+  window.replay(samples,0,8);
+  check(samples.revision===held+1 && samples.snapshot().every(bit=>bit===0),
+    "switch from a held input to a sampled constant");
+}
+
 // The first matching edge can precede the final 512 simulation ticks.
 // Compare both the watched channel and an unrelated channel against
 // a tick-by-tick capture. The watched cell is not the first probe.
