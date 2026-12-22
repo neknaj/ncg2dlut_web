@@ -51,10 +51,13 @@ export class Cells extends Map<number, HTMLButtonElement> {
     };
 
     const refresh = () => {
-      const left = Math.max(0, Math.floor(view.scrollLeft / pitch) - 2);
-      const top = Math.max(0, Math.floor(view.scrollTop / pitch) - 2);
-      const right = Math.min(width, Math.ceil((view.scrollLeft + view.clientWidth) / pitch) + 1);
-      const bottom = Math.min(height, Math.ceil((view.scrollTop + view.clientHeight) / pitch) + 1);
+      // A fitted overview contains the entire circuit. Its new CSS size
+      // need not be laid out synchronously just to read back these bounds.
+      const whole = fitting && this.overview && requested > minimum;
+      const left = whole ? 0 : Math.max(0, Math.floor(view.scrollLeft / pitch) - 2);
+      const top = whole ? 0 : Math.max(0, Math.floor(view.scrollTop / pitch) - 2);
+      const right = whole ? width : Math.min(width, Math.ceil((view.scrollLeft + view.clientWidth) / pitch) + 1);
+      const bottom = whole ? height : Math.min(height, Math.ceil((view.scrollTop + view.clientHeight) / pitch) + 1);
       const key = [left, top, right, bottom, pitch, devicePixelRatio].join();
       if (bounds === key) return;
       bounds = key;
@@ -112,9 +115,10 @@ export class Cells extends Map<number, HTMLButtonElement> {
       if (this.overview && board.classList.contains("picking")) {
         document.querySelector<HTMLButtonElement>("#cancel-wave")!.click();
       }
+      const enteringOverview = !board.hidden && this.overview;
       board.hidden = this.overview;
       preview.hidden = !this.overview;
-      if (fitting && this.overview) {
+      if (fitting && enteringOverview) {
         // The overview hint can wrap the toolbar and change the available height.
         const next = fitSize();
         if (next && next < detail) size = next;
@@ -144,8 +148,10 @@ export class Cells extends Map<number, HTMLButtonElement> {
       slider.setAttribute("aria-valuetext", percent + " " + cellSize.value + " px/セル");
       smaller.disabled = requested <= minimum * (1 + 1e-10);
       larger.disabled = pitch >= maximum - .001;
-      if (fitting) view.scrollTo(0, 0);
-      else view.scrollTo(x * pitch - (mode === "pointer" ? px - rect.left : view.clientWidth / 2),
+      if (fitting) {
+        // When the whole board fits, the scroll range collapses to zero.
+        if (!this.overview || requested === minimum) view.scrollTo(0, 0);
+      } else view.scrollTo(x * pitch - (mode === "pointer" ? px - rect.left : view.clientWidth / 2),
                          y * pitch - (mode === "pointer" ? py - rect.top : view.clientHeight / 2));
       bounds = "";
       refresh();
@@ -207,11 +213,21 @@ export class Cells extends Map<number, HTMLButtonElement> {
       adjust(changePitch(requested, Math.max(-1, Math.min(1, -delta / 200)), minimum), "pointer", event);
     };
     view.addEventListener("wheel", wheel, {passive: false});
-    const observer = new ResizeObserver(resize);
+    // Let the layout of the new controls and trace rows finish before
+    // building the initial projection of a large file.
+    let firstFit: number | undefined;
+    const observer = new ResizeObserver(() => {
+      if (bounds || width * height <= 1048576) return resize();
+      firstFit ??= requestAnimationFrame(() => {
+        firstFit = undefined;
+        if (!bounds) resize();
+      });
+    });
     observer.observe(view);
     const scroll = () => { if (bounds) refresh(); };
     view.addEventListener("scroll", scroll);
     this.dispose = () => {
+      if (firstFit !== undefined) cancelAnimationFrame(firstFit);
       observer.disconnect();
       view.removeEventListener("scroll", scroll);
       view.removeEventListener("wheel", wheel);
@@ -223,6 +239,7 @@ export class Cells extends Map<number, HTMLButtonElement> {
       // Measure the fitted viewport in the first ResizeObserver callback.
       // Laying out the full grid here would also flush all the new traces.
       board.hidden = true;
+      overview.element.hidden = true;
       return;
     }
     if (!fitting) {
