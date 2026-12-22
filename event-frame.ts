@@ -6,6 +6,7 @@ export interface Events {
   getStates?(points: Uint16Array): Uint8Array;
   snapshot(): Uint8Array;
   paddedSnapshot?(target?:Uint8Array): Uint8Array | undefined;
+  activeRows?(): Uint8Array | undefined;
   takeChanges?(): Uint32Array | undefined;
   free(): void;
 }
@@ -46,6 +47,8 @@ export type Frame = {
   // the input edges and is already in the renderer's memory layout.
   snapshot?: Uint8Array;
   padded?: boolean;
+  // Interior row y is LOW when activeRows[y-1] is zero.
+  activeRows?: Uint8Array;
   // Tick-major states for the observed cells before the final tick.
   samples?: Uint8Array;
 };
@@ -118,6 +121,10 @@ export function simulate(engine: Events, command: Command, now=()=>performance.n
     let offset=0;
     for (const part of parts) { changes.set(part,offset); offset+=part.length; }
   }
-  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot,padded,
+  // A full snapshot can cover tens of millions of cells. Check for
+  // empty rows here, without making the UI scan those cells again.
+  const activeRows = padded && snapshot && snapshot.length > 4_194_304
+    ? engine.activeRows?.() : undefined;
+  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot,padded,activeRows,
     samples:samples?.subarray(0,(ticks-1)*stride)};
 }

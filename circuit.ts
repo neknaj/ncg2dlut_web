@@ -46,6 +46,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   let layoutRevision = 0, stateRevision = 0;
   let editedCell: number | undefined;
   let changedCells: Uint32Array | undefined;
+  let rowActivity: {revision:number; rows:Uint8Array} | undefined;
   const occupied = new Uint8Array(memory.buffer, fileSize + 2 * size, width * height);
   // A sparse layout can be copied or projected without reading every empty
   // page in Wasm memory. Bound the extra index even on a fully wired board.
@@ -359,7 +360,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     }
   }
 
-  function swap(padded?:Uint8Array) {
+  function swap(padded?:Uint8Array, rows?:Uint8Array) {
     if (current.buffer!==memory.buffer) remote?.recycle(current);
     if (padded) current=padded;
     else {
@@ -368,6 +369,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     }
     changedCells=undefined;
     stateRevision++;
+    rowActivity=rows && {revision:stateRevision,rows};
     initial=false;
   }
 
@@ -385,10 +387,10 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       for (let i=0;i<ends.length;i++) {
         apply(changes,from,ends[i]);
         from=ends[i];
-        if (snapshot && i===ends.length-1) swap(padded);
+        if (snapshot && i===ends.length-1) swap(padded,frame.activeRows);
         observer();
       }
-    } else if (snapshot) swap(padded);
+    } else if (snapshot) swap(padded,frame.activeRows);
     else apply(changes);
     if (!snapshot && changes.length) {
       changedCells=changes;
@@ -617,6 +619,10 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     get stateRevision() { materialize(); return stateRevision; },
     // Changes from the immediately preceding state revision, when available.
     get changes(): Readonly<Uint32Array> | undefined { materialize(); return changedCells; },
+    get activeRows(): Readonly<Uint8Array> | undefined {
+      materialize();
+      return rowActivity?.revision===stateRevision ? rowActivity.rows : undefined;
+    },
     // Live view, valid until the next update. The worker can reuse a
     // retired frame once the renderer has switched to the new board.
     get states(): Readonly<Uint8Array> { materialize(); return current; },

@@ -8,7 +8,7 @@ const palette = new Uint32Array(Uint8Array.of(
   8,8,8,255, 122,122,122,255, 255,160,32,255, 255,160,32,255,
 ).buffer);
 type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes"> &
-  Partial<Pick<Circuit, "occupiedSites" | "initialLow" | "editedCell">>;
+  Partial<Pick<Circuit, "occupiedSites" | "initialLow" | "editedCell" | "activeRows">>;
 type Bounds = Omit<Region, "size">;
 
 export function fullSizeMap(width:number, height:number, pitch:number, ratio:number) {
@@ -79,10 +79,16 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     const data = new DataView(input.buffer, input.byteOffset, input.byteLength);
     const pitch = layout ? width : stride;
     const offset = layout ? 0 : stride+1;
+    const flags = !layout && cols===width ? circuit.activeRows : undefined;
     let changed = 0;
     for (let v = 0, p = 0; v < h; v++) {
       const start = top[v]*pitch+offset, end = top[v+1]*pitch+offset;
-      const blank = empty(data,start,end,pitch);
+      let blank = true;
+      if (flags) {
+        for (let row=top[v]; row<top[v+1]; row++) {
+          if (flags[row]) { blank=false; break; }
+        }
+      } else blank = empty(data,start,end,pitch);
       if (layout) {
         for (let u = 0; u < w; u++) base[p++] = Number(!blank && active(input,pitch,start,end,u));
       } else if (blank) {

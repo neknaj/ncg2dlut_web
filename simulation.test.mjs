@@ -336,6 +336,34 @@ if (!isMainThread) {
     }
   }
 
+  // A dense frame supplies the overview's row flags. The last row stays
+  // LOW despite a held ghost input, and WAT must retire the old flags.
+  {
+    const w=2050, h=2048;
+    const luts=new BigUint64Array(w*h);
+    for (let i=0;i<w*(h-1);i+=2) {
+      luts[i]=0x00ff00ff00ff00ffn;
+      luts[i+1]=0x00000000ffffffffn;
+    }
+    const large=await createCircuit(w,h,Rust);
+    try {
+      loadTables(large,luts);
+      large.setInput("left",h,true);
+      const expected=new Uint8Array(h);
+      for (let i=0;i<3;i++) {
+        assert.equal(await large.stepFrame(1,0),1);
+        expected.fill(1-(i%2),0,h-1);
+        assert.deepEqual(large.activeRows,expected);
+        assert.equal(large.states[h*(w+2)],2);
+      }
+      large.selectWat();
+      large.step();
+      assert.equal(large.activeRows,undefined);
+      large.reset();
+      assert.equal(large.activeRows,undefined);
+    } finally { large.dispose(); }
+  }
+
   // Rows on either side of every WAT chunk must use the same old state.
   const w=1031,h=1026;
   const board=await createCircuit(w,h), reference=await createCircuit(w,h);

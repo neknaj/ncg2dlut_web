@@ -35,6 +35,7 @@ async function run({data}:MessageEvent<Command>) {
     const transfer: Transferable[]=[frame.changes.buffer];
     if (frame.ends) transfer.push(frame.ends.buffer);
     if (frame.snapshot) transfer.push(frame.snapshot.buffer);
+    if (frame.activeRows) transfer.push(frame.activeRows.buffer);
     if (frame.samples) transfer.push(frame.samples.buffer);
     send(frame,transfer);
   } catch (error) {

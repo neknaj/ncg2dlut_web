@@ -595,6 +595,29 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   source.stateRevision++;
   verify();
 
+  // Row summaries must give the same result as a full scan, including
+  // boundaries between pixels and a crop that starts partway down the grid.
+  {
+    const flags=new Uint8Array(height);
+    const region={x:0,y:1,cols:width,rows:height-1};
+    const hinted={...source,activeRows:flags};
+    const fast=new Uint32Array(w*h), slow=new Uint32Array(w*h);
+    const renderFast=reducedPixels(hinted,region,w,h,fast);
+    const renderSlow=reducedPixels(source,region,w,h,slow);
+    for (let j=0;j<=height;j++) {
+      flags.fill(0);
+      source.states.fill(0);
+      source.states[stride*2]=2;
+      if (j<height) {
+        flags[j]=1;
+        source.states[(j+1)*stride+width]=8;
+      }
+      hinted.stateRevision=++source.stateRevision;
+      renderFast(); renderSlow();
+      check(fast.every((v,i)=>v===slow[i]), "row activity matches full scan");
+    }
+  }
+
   // Check the last pixel at the physical right/bottom edge. Set all
   // ghosts HIGH to expose a read that bleeds into a neighbouring footprint.
   for (const cols of [1,2,3,4,5,7,8,9,15,16,17,23]) {
