@@ -195,7 +195,7 @@ body > #lesson { position: sticky; z-index: 7; top: 0 }
 #io-time input { flex: 1; min-width: 0 }
 #io-timing { font-size: 14px; margin: 6px 0; border-block: 1px solid #444; padding-block: 6px }
 #io-time-value { color: #a9dfff; margin-left: 5px; font-size: 13px }
-#io-actual { font: 12px monospace; color: #bbb; white-space: nowrap }
+#io-actual { display: inline-block; vertical-align: middle; max-width: 100%; font: 12px monospace; color: #bbb; white-space: nowrap }
 #io-reference:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 }
 #io-reference input { width: 84px; padding-inline: 4px }
 #io-cycle { font: 13px monospace; color: #a9dfff }

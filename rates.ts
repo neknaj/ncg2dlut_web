@@ -33,7 +33,7 @@ export class FrameRates {
   }
 }
 
-export function rateDisplay(currentTick: () => number) {
+export function rateDisplay(currentTick: () => number, measured: (tps: number | undefined, text: string) => void) {
   const output = (id: string) =>
     canvasReadout(document.getElementById(id)!, "#eee", 14, 86, "center");
   const fps = output("frame-rate"), tps = output("tick-rate"), perFrame = output("ticks-per-frame");
@@ -42,11 +42,17 @@ export function rateDisplay(currentTick: () => number) {
   const integer = new Intl.NumberFormat("en-US", {maximumFractionDigits: 0});
   let timer: number | undefined;
 
+  function showTicks(rate?: number) {
+    const label = rate === undefined ? "—" : (rate >= 1000 ? integer : decimal).format(rate);
+    tps(label);
+    measured(rate, label);
+  }
+
   function update() {
     const rates = counter.sample(performance.now());
     if (!rates) return;
     fps(rates.fps.toFixed(1));
-    tps((rates.tps >= 1000 ? integer : decimal).format(rates.tps));
+    showTicks(rates.tps);
     perFrame(rates.perFrame === undefined ? "—" : decimal.format(rates.perFrame));
   }
 
@@ -54,7 +60,7 @@ export function rateDisplay(currentTick: () => number) {
     clearInterval(timer);
     timer = undefined;
     fps("—");
-    tps("—");
+    showTicks();
     perFrame("—");
     if (document.hidden) return;
     counter.reset(currentTick(), performance.now());
@@ -66,7 +72,7 @@ export function rateDisplay(currentTick: () => number) {
     clearInterval(timer);
     timer = undefined;
     fps("0");
-    tps("0");
+    showTicks(0);
     perFrame("—");
   }
   stop();

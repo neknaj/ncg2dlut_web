@@ -241,7 +241,6 @@ async function start(width: number, height: number,
   const cells = new Cells();
   const ports: Port[] = [];
   let ticks = 0;
-  const rates = rateDisplay(() => ticks);
   let stepping = false, simulation = 0, inputChanged = false;
   let timer: number | undefined;
   let frame: number | undefined;
@@ -340,6 +339,7 @@ async function start(width: number, height: number,
   const io = setupIO(circuit,ports,ioSettings,updateAddress,()=>render(),waves,()=>{
     if (running && (frame!==undefined || timer!==undefined)) run();
   });
+  const rates = rateDisplay(() => ticks, io.timing.measured);
   if (ioSettings) await io.restore();
   if (token!==revision) {io.dispose();waves.dispose();circuit.dispose();return;}
   let portLayout = -1, portLabels = -1;

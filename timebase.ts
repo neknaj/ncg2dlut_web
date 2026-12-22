@@ -1,3 +1,5 @@
+import { canvasReadout } from "./readout.ts";
+
 export type Timebase = {hz: number; ps?: number; key: string};
 const units: Record<string,number> = {ns:1e3,us:1e6,ms:1e9};
 
@@ -79,14 +81,20 @@ export function setupTiming(changed:()=>void, reschedule:()=>void) {
   const group = document.querySelector<HTMLElement>("#io-timing")!;
   const caption = document.querySelector<HTMLElement>("#io-time-value")!;
   const sync = document.querySelector<HTMLButtonElement>("#io-sync")!;
-  const actual = document.querySelector<HTMLElement>("#io-actual")!;
+  const actual = canvasReadout(document.querySelector<HTMLElement>("#io-actual")!, "#bbb", 12, 224, "left");
+  const ratio = new Intl.NumberFormat("ja-JP", {maximumSignificantDigits: 3});
   const manual = document.querySelector<HTMLElement>(".delay-control")!;
   const mark = document.querySelector<HTMLElement>("#synced-speed")!;
   let clock:Timebase|undefined, pacer:TickPacer|undefined;
   let automatic=false, audioOnly=false, playing=false;
   let multiplier=1;
-  let since=0, steps=0;
   const target = () => clock && automatic && (!audioOnly || playing) ? clock.hz * multiplier : 0;
+  function measured(rate: number | undefined, label: string) {
+    if (!clock) return;
+    if (audioOnly && !playing) actual("再生時に適用");
+    else if (rate === undefined) actual("—");
+    else actual(label + " tick/s　" + ratio.format(rate / clock.hz) + " 倍");
+  }
   function update() {
     group.hidden = !clock;
     sync.setAttribute("aria-pressed",String(automatic));
@@ -95,9 +103,9 @@ export function setupTiming(changed:()=>void, reschedule:()=>void) {
     manual.hidden=!!hz;
     mark.hidden=!hz;
     mark.querySelector("span")!.textContent=hz ? "I/O　"+hz.toLocaleString("ja-JP")+" tick/s" : "";
-    actual.textContent = audioOnly && !playing ? "再生時に適用" : "";
-    since=performance.now();
-    steps=0;
+    // A stopped simulation keeps its zero rate when changing the clock.
+    // An active one starts a new measurement interval on reschedule.
+    measured(0, "0");
     pacer = hz && !playing ? new TickPacer(hz) : undefined;
     reschedule();
   }
@@ -133,19 +141,9 @@ export function setupTiming(changed:()=>void, reschedule:()=>void) {
     playback(on:boolean, speed=1) { playing=on; multiplier=speed; update(); },
     target,
     limit:()=>pacer?.limit(performance.now()),
-    consume(n:number) {
-      if (!clock) return;
-      pacer?.consume(n);
-      steps+=n;
-      const now=performance.now(), elapsed=now-since;
-      if (elapsed<500) return;
-      const rate=steps*1000/elapsed;
-      actual.textContent=rate.toLocaleString("ja-JP",{maximumFractionDigits:1})+" tick/s　"+
-        (rate/clock.hz).toLocaleString("ja-JP",{maximumSignificantDigits:3})+" 倍";
-      steps=0;
-      since=now;
-    },
-    reset() { pacer?.reset(); steps=0; since=performance.now(); },
+    measured,
+    consume(n:number) { pacer?.consume(n); },
+    reset() { pacer?.reset(); },
     dispose() { manual.hidden=false; mark.hidden=true; group.hidden=true; },
   };
 }
