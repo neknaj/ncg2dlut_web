@@ -186,6 +186,11 @@ export function setupSpeakers(onPlaying:(on:boolean, speed?:number)=>void) {
         channel.device.sample(channel.sample());
         if (channel===leader) pending++;
       },
+      samples(values:Uint8Array,stride:number,pins:Uint16Array) {
+        if (!channel.device) return;
+        channel.device.samples(values,stride,pins);
+        if (channel===leader) pending+=values.length/stride;
+      },
       draw() {
         for (const {button,control} of switches) {
           const value = String(control.state());

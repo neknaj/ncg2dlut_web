@@ -1,5 +1,6 @@
 //! Decode chronological, equally spaced 0/1 samples. No wall-clock timing.
 use wasm_bindgen::prelude::*;
+mod batch;
 mod io;
 mod ps2;
 mod speaker;

@@ -556,17 +556,17 @@ async function start(width: number, height: number,
         const before = ticks;
         // A hidden analyzer or I/O panel can still observe every tick.
         const direct = circuit.eventMode && !io.connected && !waves.recording;
-        const capture = !direct && !io.connected && circuit.canSample && maxBlock>1 && limit>1
-          ? waves.capture() : undefined;
-        const advance = capture ? (n:number)=>capture.append(n,circuit.stepSamples(n,capture.points))
+        const batching = !direct && circuit.canSample && maxBlock>1 && limit>1;
+        const capture = batching ? waves.capture() : undefined;
+        const devices = batching && io.connected && (!waves.recording || capture) ? io.capture(capture) : undefined;
+        const samples = io.connected ? devices : capture;
+        const advance = samples ? (n:number)=>samples.append(n,circuit.stepSamples(n,samples.points))
           : direct ? circuit.stepN : observe;
         const done = runFrame(limit, maxBlock, budget, advance, () => performance.now() - start);
-        if (capture && done) {
-          ticks+=done;
-          waves.finishCapture(capture,ticks);
-        } else if (direct && done) {
+        if ((direct || samples) && done) {
           ticks += done;
-          waves.record(ticks, false);
+          if (capture) waves.finishCapture(devices?.history ?? capture,ticks);
+          else waves.record(ticks, false);
         }
         io.timing.consume(ticks-before);
         if (ticks!==before) render(false);

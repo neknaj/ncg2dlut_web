@@ -1,6 +1,8 @@
 import type {Circuit} from "./circuit.ts";
 import {loadDecoder,type Ps2Pair} from "./decode.ts";
 import type {Port} from "./ports.ts";
+import type {ProbeWindow} from "./analyzer.ts";
+import {outputBatch} from "./io-samples.ts";
 import {checkConnections,connection,readIO,writeIO,type Connection} from "./io-config.ts";
 import {pinEditor} from "./io-pins.ts";
 import {monitor,type Unit} from "./monitor.ts";
@@ -29,6 +31,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
   let byName: Map<string,Port> | undefined;
   const lookup=()=>byName??=new Map(ports.map(p=>[p.side[0].toUpperCase()+p.index,p]));
   const active:Active[]=[];
+  let batch:ReturnType<typeof outputBatch>;
   // A pending tick may be retried after a live LUT edit. Advance each
   // device's transmitter once and sample only units still connected.
   const prepared=new Set<Unit>();
@@ -144,6 +147,7 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     editor.kind.focus({preventScroll:true});
   }
   function updatePanel() {
+    batch=undefined;
     const count=active.length;
     setPs2(active.flatMap(({device:{kind,values}})=>kind==="ps2key" || kind==="ps2mouse" ?
       [{clk:"i"+values.clk,data:"i"+values.data}] : []));
@@ -284,6 +288,12 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     },
     // All devices see the same instant, regardless of their order in the UI.
     get connected() { return active.length > 0; },
+    capture(base?:ProbeWindow) {
+      if (active.some(item=>item.unit.drive)) return;
+      if (!batch || batch.base!==base) batch=outputBatch(active,base);
+      batch?.history?.clear();
+      return batch;
+    },
     prepareTick() {
       for (const {unit} of active) if (!prepared.has(unit)) {
         unit.drive?.();

@@ -1,4 +1,4 @@
-import type {Circuit, Side} from "./circuit.ts";
+import type {Circuit, Side, SignalReader} from "./circuit.ts";
 
 export type Port = {
   button?: HTMLButtonElement;
@@ -6,7 +6,7 @@ export type Port = {
   index: number;
   high: boolean;
   toggle(): void;
-  output(): number;
+  output: SignalReader;
   driven?: string;
 };
 

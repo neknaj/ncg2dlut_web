@@ -7,7 +7,11 @@ import type {Timebase} from "./timebase.ts";
 import {rgb, type Connection} from "./io-config.ts";
 type Engine = Awaited<ReturnType<typeof loadDecoder>>;
 const idFor = (p:Pin)=> p.side[0].toUpperCase()+p.index;
-export type Unit = {sample():void; draw():void; free():void; drive?():void; limit?():number|undefined; silence?():void; period?():number};
+export type Unit = {
+  sample():void;
+  samples?(values:Uint8Array,stride:number,pins:Uint16Array):void;
+  draw():void; free():void; drive?():void; limit?():number|undefined; silence?():void; period?():number;
+};
 
 export function monitor(api:Engine, connection:Connection,
     circuit:Circuit, view:HTMLElement, labels:Map<string,string>, clock:Timebase|undefined,
@@ -57,7 +61,8 @@ export function monitor(api:Engine, connection:Connection,
         const device=new api.SpiMonitor(opts.mode,!!opts.lsb);
         const hex=(v:number)=>v.toString(16).padStart(2,"0").toUpperCase();
         info.textContent=lines[2]?"MOSI / MISO　":"MOSI　";
-        return {sample:()=>device.sample(bus()),free:()=>device.free(),period:()=>device.period(),draw(){
+        return {sample:()=>device.sample(bus()),samples:device.samples.bind(device),
+          free:()=>device.free(),period:()=>device.period(),draw(){
           const data=device.take();
           if (data.length) append(Array.from(data,v=>hex(v&255)+(lines[2]?"/"+hex(v>>8):"")).join(" ")+" ");
         }};
@@ -85,6 +90,7 @@ export function monitor(api:Engine, connection:Connection,
         period:()=>opts.bit,
         drive:rx?()=>set(rx,device.drive()):undefined,
         sample:()=>device.sample(read(tx!)),
+        samples:rx ? undefined : device.samples.bind(device),
         draw(){
           const data=device.take();
           if (data.length) append(decoder.decode(data,{stream:true}));
@@ -97,7 +103,7 @@ export function monitor(api:Engine, connection:Connection,
       const device=new api.TextLcd();
       const pre=view.appendChild(document.createElement("pre"));
       pre.className="lcd";
-      return {sample:()=>device.sample(bus()),free:()=>device.free(),draw(){
+      return {sample:()=>device.sample(bus()),samples:device.samples.bind(device),free:()=>device.free(),draw(){
         const text=device.take();if (text && pre.textContent!==text) pre.textContent=text;
       }};
     }
@@ -121,7 +127,8 @@ export function monitor(api:Engine, connection:Connection,
         }
       }
       draw(new Uint8Array(3*opts.n));
-      return {sample:()=>device.sample(read(lines[0]!)),draw:()=>draw(device.take()),free:()=>device.free(),period:()=>device.period()};
+      return {sample:()=>device.sample(read(lines[0]!)),samples:device.samples.bind(device),
+        draw:()=>draw(device.take()),free:()=>device.free(),period:()=>device.period()};
     }
     canvas.hidden=true;
     const device=new api.Raster();
@@ -137,7 +144,9 @@ export function monitor(api:Engine, connection:Connection,
     let image:ImageData|undefined, status=-1;
     const issues=["","垂直同期を待機中","画面サイズを検出中","行ごとの画素数が一致しない",
       "画像の上限を超過（各辺 8192、合計 8,847,360 画素）","有効画素を待機中"];
-    return {sample:kind==="vga"?()=>device.vga(bus()):()=>device.dvi(bus()),free:()=>device.free(),period:()=>device.period(),draw(){
+    return {sample:kind==="vga"?()=>device.vga(bus()):()=>device.dvi(bus()),
+      samples:(kind==="vga"?device.vga_samples:device.dvi_samples).bind(device),
+      free:()=>device.free(),period:()=>device.period(),draw(){
       const pixels=device.take(), state=device.issue();
       if (pixels.length) {
         const width=device.width(), height=pixels.length/(4*width);
