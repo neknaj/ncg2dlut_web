@@ -184,6 +184,12 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     return pin(x, y, side);
   }
 
+  function stepped() {
+    observation++;
+    lastCell = -1;
+    dirty = true;
+  }
+
   function advance(ticks: number) {
     if (pending) throw new Error("A tick is already in progress");
     if (remote) useWat();
@@ -204,9 +210,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         ticks -= 0xffffffff;
       }
       events.stepN(ticks);
-      observation++;
-      lastCell = -1;
-      dirty = true;
+      stepped();
       return;
     }
     changedCells = undefined;
@@ -428,9 +432,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         // A circuit previously stepped synchronously already has a local
         // engine. Preserve its live state until reset.
         events.stepN(1);
-        dirty=true;
-        observation++;
-        lastCell=-1;
+        stepped();
       } else {
         // This also completes the requested tick after a worker error.
         if (!await sweep(batch) || pending!==batch) return 0;
@@ -695,6 +697,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       return {input: bitReader(pos + delta, inward), output: bitReader(pos, out)};
     },
     step() { advance(1); },
+    get canSample() { return !!events?.stepSamples && !pending; },
+    stepSamples(ticks:number, points:Uint16Array) {
+      if (pending || !events?.stepSamples) throw new Error("Synchronous sampling unavailable");
+      const values=events.stepSamples(ticks,points);
+      if (ticks) stepped();
+      return values;
+    },
     stepN(ticks: number) {
       if (!Number.isSafeInteger(ticks) || ticks < 0) throw new RangeError("Invalid tick count");
       if (ticks) advance(ticks);

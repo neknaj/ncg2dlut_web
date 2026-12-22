@@ -1,6 +1,7 @@
 export interface Events {
   setInput(side: number, index: number, high: boolean): void;
   stepN(count: number): void;
+  stepSamples?(count: number, points: Uint16Array): Uint8Array;
   getState(x: number, y: number): number;
   getStates?(points: Uint16Array): Uint8Array;
   snapshot(): Uint8Array;
@@ -17,10 +18,11 @@ async function loadEngine(dir:string, base:string): Promise<EventFactory> {
   return module.EventCircuit;
 }
 
-export function loadEvents(large = false, base = location.href): Promise<EventFactory> {
-  if (!large) return loadEngine("rs",base);
-  // A browser without SIMD can still run the large Rust event engine.
-  return loadEngine("rs-simd",base).catch(()=>loadEngine("rs-large",base));
+export function loadEvents(extended = false, base = location.href): Promise<EventFactory> {
+  // Both current builds support synchronous sampling. The npm 0.1.0
+  // engine remains a fallback for small boards within its coordinate range.
+  const current=loadEngine("rs-simd",base).catch(()=>loadEngine("rs-large",base));
+  return extended ? current : current.catch(()=>loadEngine("rs",base));
 }
 
 export type Command = {

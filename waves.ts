@@ -2,7 +2,7 @@ import type { Circuit, SignalReader } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
 import { canvasReadout, readout } from "./readout.ts";
 import { setupDecoder } from "./decode.ts";
-import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
+import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, ProbeWindow, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
 import { connectedSignals, type Port } from "./ports.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
@@ -53,6 +53,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     drawn?: number; gridKey?: string; previous?: number; slot?: number };
   const active = new Map<string, Trace>();
   let points: Uint16Array | undefined;
+  let buffer: ProbeWindow | undefined;
   // Each source cell supplies all four directions. Boundary inputs are
   // held for the whole batch and can be read directly from the circuit.
   function probes() {
@@ -783,6 +784,18 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     },
     unbindPort: cells.onRemove,
     get recording() { return !frozen && active.size > 0; },
+    capture() {
+      if (!active.size || source || frozen || captured!==undefined || active.size>128) return;
+      const sites=probes();
+      if (buffer?.points!==sites) buffer=new ProbeWindow(sites);
+      else buffer.clear();
+      return buffer;
+    },
+    finishCapture(window:ProbeWindow,tick:number) {
+      for (const {signal:{read},slot,samples} of active.values())
+        window.replay(samples,slot,read.probe?.mask ?? read());
+      lastTick=tick;
+    },
     // Limit replay work per worker reply, including off-screen signals.
     get batchLimit() { return frozen || !active.size ? 65535 : Math.max(1,Math.floor(65536/active.size)); },
     labels, sharedClock:decoder.sharedClock, setPs2:decoder.setPs2,

@@ -29,6 +29,7 @@ if (!isMainThread) {
     try {
       for (simd of [false,true]) {
         const Engine=await loadEvents(true);
+        await checkSampled(Engine);
         const grid=new Engine(257,256,new BigUint64Array(257*256).fill(0xffffffffffffffffn));
         grid.stepN(2);
         assert.equal(grid.getState(257,256),15);
@@ -105,6 +106,41 @@ if (!isMainThread) {
     const image=board.captureLayout();
     image.set(new Uint8Array(luts.buffer),64);
     board.loadLayout(image);
+  }
+  async function checkSampled(Engine) {
+    for (const [width,height] of [[1,1],[64,2],[129,17]]) {
+      const local=await createCircuit(width,height,Engine);
+      const wat=await createCircuit(width,height);
+      const points=Uint16Array.of(1,1,width,1,1,height,width,height);
+      const luts=BigUint64Array.from({length:width*height},(_,i)=>
+        height===2 ? 0x2222222200000000n :
+        height===1 ? 0xfedcba9876543210n :
+        i%2 ? 0x00000000ffffffffn : 0x00ff00ff00ff00ffn);
+      try {
+        for (const board of [wat,local]) {
+          loadTables(board,luts);
+          board.step();
+        }
+        assert(local.canSample && !wat.canSample);
+        const reader=local.outputReader("right",1);
+        for (const n of [1,2,64,511,512,513]) {
+          for (const board of [wat,local]) board.setInput("left",1,!!(n&1));
+          const values=local.stepSamples(n,points);
+          for (let k=0;k<n;k++) {
+            wat.step();
+            for (let j=0;j<points.length;j+=2)
+              assert.equal(values[k*4+j/2],wat.getState(points[j],points[j+1]));
+          }
+          assert.equal(reader(),Number(wat.getOutput("right",1)));
+          assert.deepEqual(local.states,wat.states);
+        }
+        local.selectWat();
+        assert(!local.canSample);
+        local.step();
+        wat.step();
+        assert.deepEqual(local.states,wat.states);
+      } finally {local.dispose();wat.dispose();}
+    }
   }
   for (const dense of [false,true]) {
     const width=1026,height=257;

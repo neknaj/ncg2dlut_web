@@ -79,6 +79,56 @@ export class Samples {
   }
 }
 
+// One frame can contain many small synchronous Wasm calls. No input, device
+// or trigger can observe the overwritten prefix of an unarmed capture.
+export class ProbeWindow {
+  readonly points:Uint16Array;
+  private readonly data:Uint8Array;
+  private readonly stride:number;
+  private next=0;
+  private length=0;
+
+  constructor(points:Uint16Array) {
+    this.points=points;
+    this.stride=points.length/2;
+    this.data=new Uint8Array(this.stride*sampleLimit);
+  }
+
+  clear() { this.next=this.length=0; }
+
+  append(ticks:number, values:Uint8Array) {
+    if (this.stride*ticks!==values.length) throw new Error("Probe count mismatch");
+    this.length=Math.min(sampleLimit,this.length+ticks);
+    if (!this.stride) return;
+    if (values.length>=this.data.length) {
+      this.data.set(values.subarray(values.length-this.data.length));
+      this.next=0;
+      return;
+    }
+    const tail=this.data.length-this.next;
+    if (values.length<=tail) this.data.set(values,this.next);
+    else {
+      this.data.set(values.subarray(0,tail),this.next);
+      this.data.set(values.subarray(tail));
+    }
+    this.next=(this.next+values.length)%this.data.length;
+  }
+
+  // A boundary input is held throughout a synchronous batch.
+  replay(samples:Samples, slot:number | undefined, maskOrInput:number) {
+    if (slot===undefined) {
+      for (let k=0;k<this.length;k++) samples.record(maskOrInput);
+      return;
+    }
+    let i=(this.length===sampleLimit ? this.next : 0)+slot;
+    for (let k=0;k<this.length;k++) {
+      samples.record(Number((this.data[i]&maskOrInput)!==0));
+      i+=this.stride;
+      if (i>=this.data.length) i=slot;
+    }
+  }
+}
+
 // Positional IDs stay independent of display language and current grid stride.
 export function cellIndex(pos: string, width: number, height: number) {
   if (!/^[1-9]\d{0,3}-[1-9]\d{0,3}$/.test(pos)) return;

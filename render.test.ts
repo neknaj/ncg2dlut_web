@@ -1,7 +1,7 @@
 import { paintSegments, segmentAtlas, segmentSize } from "./segments.ts";
 import { connectedSignals, connections, portConnections, type Port } from "./ports.ts";
 import { splitLabels, labelSuffix } from "./analyzer.ts";
-import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
+import { moved, ProbeWindow, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
 import { runFrame, speedPosition, speedValue, workerBudget } from "./speed.ts";
 import { FrameRates } from "./rates.ts";
 import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
@@ -15,6 +15,37 @@ import { loadLut, U, L, D, R } from "@neknaj/ncg2dlut-wat";
 
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label);
+}
+
+// A probe can supply several directions. Compare delayed replay with
+// immediate recording, including short frames after a full ring wrap.
+for (const stride of [0,1,3,64]) {
+  const window=new ProbeWindow(new Uint16Array(2*stride));
+  const actual=new Samples(), direct=new Samples(), input=new Samples(), held=new Samples();
+  let tick=0;
+  for (const blocks of [[1],[63,64],[384,128],[256,255,2],[513,9],[1,64,1026],[0],[1]]) {
+    window.clear();
+    const level=tick%2;
+    const slot=stride-1;
+    for (const n of blocks) {
+      const bytes=new Uint8Array(n*stride);
+      for (let i=0;i<n;i++,tick++) {
+        const high=Number(tick%7===2 || tick%11===7);
+        if (stride) bytes[i*stride+slot]=high ? 13 : 9;
+        direct.record(high);
+        held.record(level);
+      }
+      window.append(n,bytes);
+    }
+    if (stride) {
+      window.replay(actual,slot,4);
+      check(actual.length===direct.length && actual.snapshot().every((v,i)=>v===direct.at(i)),
+        "capture retains every sampled tick");
+    }
+    window.replay(input,undefined,level);
+    check(input.length===held.length && input.snapshot().every((v,i)=>v===held.at(i)),
+      "held inputs with or without output probes");
+  }
 }
 
 const meter = new FrameRates();

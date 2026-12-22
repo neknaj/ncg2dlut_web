@@ -150,9 +150,9 @@ async function start(width: number, height: number,
     token = ++revision, project?: ReturnType<typeof workspace>) {
   incoming?.dispose();
   incoming = undefined;
-  const frontier = width * height > 65536;
+  const extended = width * height > 65536 || width>4096 || height>4096;
   let preferRust = new URLSearchParams(location.search).get("runtime") !== "wat";
-  const preload = preferRust ? loadEvents(frontier).catch(() => undefined) : undefined;
+  const preload = preferRust ? loadEvents(extended).catch(() => undefined) : undefined;
   const [circuit, [lutApi, ,tools]] = await Promise.all([createCircuit(width, height, undefined, error => {
     preferRust = false;
     console.warn(error);
@@ -214,7 +214,7 @@ async function start(width: number, height: number,
   const runtime = document.querySelector<HTMLSelectElement>("#runtime")!;
   const badge = document.querySelector<HTMLElement>("#runtime-badge")!;
   const fast = document.querySelector<HTMLButtonElement>("#restart-fast")!;
-  runtime.title = frontier ? "Rust は出力変化のある辺から隣接セルを更新" : "実行方式を選択";
+  runtime.title = "実行方式を選択";
   let loading = !!preload, request = 0;
   let currentMode = "";
   form.querySelector<HTMLInputElement>("#width")!.valueAsNumber = width;
@@ -532,9 +532,15 @@ async function start(width: number, height: number,
         const before = ticks;
         // A hidden analyzer or I/O panel can still observe every tick.
         const direct = circuit.eventMode && !io.connected && !waves.recording;
-        const done = runFrame(limit, maxBlock, budget, direct ? circuit.stepN : observe,
-          () => performance.now() - start);
-        if (direct && done) {
+        const capture = !direct && !io.connected && circuit.canSample && maxBlock>1 && limit>1
+          ? waves.capture() : undefined;
+        const advance = capture ? (n:number)=>capture.append(n,circuit.stepSamples(n,capture.points))
+          : direct ? circuit.stepN : observe;
+        const done = runFrame(limit, maxBlock, budget, advance, () => performance.now() - start);
+        if (capture && done) {
+          ticks+=done;
+          waves.finishCapture(capture,ticks);
+        } else if (direct && done) {
           ticks += done;
           waves.record(ticks, false);
         }
@@ -776,7 +782,7 @@ async function start(width: number, height: number,
     }
     loading = true;
     render(false);
-    const factory = await loadEvents(frontier).catch(() => undefined);
+    const factory = await loadEvents(extended).catch(() => undefined);
     if (id !== request) return;
     loading = false;
     if (!factory) {
