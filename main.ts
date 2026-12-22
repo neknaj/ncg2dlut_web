@@ -326,6 +326,7 @@ async function start(width: number, height: number,
 
   const previousPorts = new Int8Array(ports.length).fill(-1);
   let visible: number[] = [];
+  let tinyPorts = false;
   let lights: ReturnType<typeof portLights> | undefined, relight=false;
   let edgeLayout: Parameters<typeof portLights> | undefined;
   cells.onBounds = (left, top, right, bottom, target, pitch) => {
@@ -352,13 +353,18 @@ async function start(width: number, height: number,
     }
     visible = [...next];
     if (!target) return;
+    const tiny = cells.overview && pitch < 20;
+    const fragment = document.createDocumentFragment();
     for (const i of visible) {
       const button = ports[i].button ??= mountPort(i);
+      if (tiny !== tinyPorts) previousPorts[i] = -1;
       if (button.parentElement === target) continue;
       previousPorts[i] = -1;
-      target.append(button);
+      fragment.append(button);
     }
-    if (cells.overview && pitch<20 && visible.length>=96) {
+    if (fragment.childElementCount) target.append(fragment);
+    tinyPorts = tiny;
+    if (tiny && visible.length>=96) {
       lights=portLights(target,pitch,width,height,left,top,right,bottom);
       relight=true;
     } else if (!cells.overview && visible.length>=24) {
@@ -435,7 +441,7 @@ async function start(width: number, height: number,
       const fresh=previousPorts[i]<0;
       if (!fresh && (diff & 1)) changedOutputs++;
       if (relabel || fresh || (diff & 4) || (!driven && (diff & 2)))
-        describePort(circuit,ports[i],waves.labels,waves.watchedInput(ports[i]));
+        describePort(circuit,ports[i],waves.labels,waves.watchedInput(ports[i]),tinyPorts);
       if (fresh || (diff & 2)) button.setAttribute("aria-pressed", String(high));
       if (!lights?.paint(ports[i],output)) button.classList.toggle("output",output);
       else if (relight) button.classList.remove("output");

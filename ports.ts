@@ -111,7 +111,7 @@ export function portLabels(circuit:Circuit, port:Port, aliases:ReadonlyMap<strin
   return {input:label("i"),output:label("o")};
 }
 
-export function describePort(circuit:Circuit, port:Port, aliases:Map<string,string>, watched:boolean) {
+export function describePort(circuit:Circuit, port:Port, aliases:Map<string,string>, watched:boolean, tiny=false) {
   const {side,index,button,high,driven} = port;
   if (!button) return;
   const {input:used,output} = portConnections(circuit,side,index);
@@ -124,7 +124,14 @@ export function describePort(circuit:Circuit, port:Port, aliases:Map<string,stri
   button.classList.toggle("connected-out",output);
   button.dataset.side = side;
   button.classList.toggle("long-index",index>=100);
-  button.replaceChildren();
+  button.dataset.description = side + " " + index + "　" +
+    (i || (used ? "入力" : "入力未接続")) + " / " + (o || (output ? "出力" : "出力未接続")) +
+    (driven ? "　"+driven+" が入力を制御中。押すと接続設定の案内を表示。" : "");
+  button.setAttribute("aria-description",button.dataset.description);
+  if (button.firstChild) button.replaceChildren();
+  // Keep one focusable button and its description. In the tiny overview
+  // CSS draws the input and output indicators on that button.
+  if (tiny) return;
   const add = (parent:HTMLElement, cls:string,text="") => {
     const item = parent.appendChild(document.createElement("span"));
     item.className = cls;
@@ -145,10 +152,6 @@ export function describePort(circuit:Circuit, port:Port, aliases:Map<string,stri
       if (output) icons.appendChild(document.createElement("b"));
     }
   }
-  button.dataset.description = side + " " + index + "　" +
-    (i || (used ? "入力" : "入力未接続")) + " / " + (o || (output ? "出力" : "出力未接続")) +
-    (driven ? "　"+driven+" が入力を制御中。押すと接続設定の案内を表示。" : "");
-  button.setAttribute("aria-description",button.dataset.description);
 }
 
 // Keep the actual buttons for input and accessibility. The four strips

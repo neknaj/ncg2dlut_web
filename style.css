@@ -322,12 +322,18 @@ body > #lesson { position: sticky; z-index: 7; top: 0 }
   --unit: calc(var(--pitch) * .33);
 }
 .overview .port :is(.pin-number,.pin-names) { display: none }
-.overview.tiny .port .indicators { height: 100% }
-.overview.tiny .port i, .overview.tiny .port b { flex: 0 0 90%; height: 90%; padding: 0 }
-.overview.tiny .port i::before { display: none }
-.overview.tiny .port i { background: #104365; border: 0 }
-.overview.tiny .port[aria-pressed=true] i { background: var(--accent) }
-.overview.tiny .port.connected-in b { inset: auto 0 0 auto; width: 45%; height: 45%; border: 0 }
+.overview.tiny .port { justify-content: center }
+.overview.tiny .port.connected-in::before, .overview.tiny .port.connected-out::after {
+  content: ""; box-sizing: border-box; flex: 0 0 90%; height: 90%; pointer-events: none;
+}
+.overview.tiny .port.connected-in::before { background: #104365 }
+.overview.tiny .port.connected-in[aria-pressed=true]::before { background: var(--accent) }
+.overview.tiny .port.connected-out::after { border: 1px solid #a67429; background: #271c07 }
+.overview.tiny .port.connected-in.connected-out::after {
+  position: absolute; bottom: 1px; right: 1px;
+  width: calc(45% - .9px); height: calc(45% - .9px); border: 0;
+}
+.overview.tiny .port.output::after { background: #ffa500; border-color: #ffbe4a }
 #wave { border-top: 4px double #444; min-height: 0 }
 #wave { display: flex; flex-direction: column }
 .wave-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px }
