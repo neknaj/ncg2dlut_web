@@ -416,7 +416,8 @@ async function start(width: number, height: number,
           waves.record(++ticks,false);
         } : waves.recording ? {
           points: waves.probes(),
-          record: (values?:Uint8Array,offset?:number) => waves.record(++ticks,false,values,offset),
+          record: (values?:Uint8Array,offset?:number,remaining?:number) =>
+            waves.record(++ticks,false,values,offset,remaining),
         } : undefined;
         const count=await circuit.stepFrame(devices ? 1 : Math.min(limit,waves.batchLimit), budget, sample);
         if (id!==simulation) return;

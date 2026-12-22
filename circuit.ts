@@ -12,7 +12,7 @@ export type SignalReader = (() => number) & {probe?: {x:number; y:number; mask:n
 // instead read only its selected cells until the final board is ready.
 type Observer = (() => void) | {
   points: Uint16Array;
-  record(values?:Uint8Array, offset?:number): void;
+  record(values?:Uint8Array, offset?:number, remaining?:number): void;
 };
 
 export function packInputs(up: number, right: number, down: number, left: number) {
@@ -369,7 +369,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     const padded=frame.padded ? snapshot : undefined;
     if (samples && typeof observer==="object") {
       const stride=observer.points.length/2;
-      for (let t=0;t<frame.ticks-1;t++) observer.record(samples,t*stride);
+      for (let t=0;t<frame.ticks-1;t++) observer.record(samples,t*stride,frame.ticks-1-t);
     }
     if (ends) {
       if (typeof observer!=="function") throw new Error("Missing transition observer");

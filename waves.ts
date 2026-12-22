@@ -833,7 +833,11 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       visibility.disconnect();
       menu.hidePopover();
     },
-    record(tick: number, paint = true, values?:Uint8Array, offset=0) {
+    record(tick: number, paint = true, values?:Uint8Array, offset=0, remaining=0) {
+      // A worker reply is replayed synchronously. Without a trigger, the
+      // next full window overwrites these samples before any reader runs.
+      // Keep the entire history capacity even if the view is zoomed in.
+      if (!source && remaining >= sampleLimit) return;
       if (frozen) {
         if (paint) redraw();
         return;

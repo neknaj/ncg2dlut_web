@@ -169,7 +169,8 @@ if (!isMainThread) {
       for (const word of [15,0,3,12]) {
         drive(word);
         let intermediate=0, final=0;
-        const running=actual.stepFrame(16,1000,{points,record(values,offset) {
+        const running=actual.stepFrame(16,1000,{points,record(values,offset,remaining=0) {
+          assert.equal(remaining,15-intermediate);
           expected.step();
           if (values) intermediate++;
           else final++;
