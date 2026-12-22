@@ -740,6 +740,7 @@ async function start(width: number, height: number,
     if (width === newWidth && height === newHeight) return;
     const button = form.querySelector("button")!;
     if (button.disabled) return;
+    const version = circuit.layoutRevision;
     button.disabled = true;
     try {
       const old = revision;
@@ -760,6 +761,15 @@ async function start(width: number, height: number,
       if (refreshLink === syncLink && !(error instanceof DOMException && error.name === "AbortError"))
         message.textContent = String(error);
     } finally {
+      // An edit can supersede the resize during the clipping check or
+      // while copying rows. Keep any dimensions typed after submission.
+      if (refreshLink === syncLink && circuit.layoutRevision !== version) {
+        if (w.valueAsNumber === newWidth && h.valueAsNumber === newHeight) {
+          w.valueAsNumber = width;
+          h.valueAsNumber = height;
+        }
+        message.textContent = "回路を編集中のため、サイズ変更を中止しました。";
+      }
       button.disabled = false;
     }
   };
