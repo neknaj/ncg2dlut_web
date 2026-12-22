@@ -476,6 +476,12 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   source.editedCell=undefined;
   source.layoutRevision++;
   verify();
+  const crop = new Uint32Array(view.cols*view.rows);
+  const projectCrop = reducedPixels(source,view,view.cols,view.rows,crop);
+  check(!!projectCrop() && crop.every((color,i) =>
+    color===palette[source.occupied[cell(i%view.cols,Math.floor(i/view.cols))]]),
+    "one-to-one layout projection uses the unpadded row stride and crop offset");
+  check(!projectCrop(), "stable one-to-one layout");
   for (let i=0; i<300; i++) change([a,i%2]); // Reuse the per-pass visitation marks.
   for (let i=0; i<source.states.length; i++) source.states[i] = i%19===0 ? 1 : 0;
   source.changes = undefined;

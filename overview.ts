@@ -90,13 +90,26 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
       } else if (single) {
         for (let u = 0; u < w; u++) changed |= write(p++, input[start+x+u] !== 0);
       } else if (masks) {
-        // Only the state has a padded bottom row. Mask out other pixels
-        // and ghost inputs after reading up to four cells at once.
-        for (let u = 0; u < w; u++) {
-          const mask = masks[u];
-          let bits = 0;
-          for (let i = start+left[u]; i < end && !bits; i += pitch) bits = data.getUint32(i,true) & mask;
-          changed |= write(p++, bits !== 0);
+        // Only the state has a padded bottom row. Read four columns
+        // together and mask out other pixels and ghost inputs.
+        const last = end - pitch;
+        if (last <= start + pitch) {
+          for (let u = 0; u < w; u++) {
+            const i = left[u];
+            const bits = data.getUint32(start+i,true) | data.getUint32(last+i,true);
+            changed |= write(p++, (bits & masks[u]) !== 0);
+          }
+        } else if (last <= start + 3*pitch) {
+          const second = start+pitch, third = last-pitch;
+          // A three-row footprint reads the middle row twice.
+          for (let u = 0; u < w; u++) {
+            const i = left[u];
+            const bits = data.getUint32(start+i,true) | data.getUint32(second+i,true) |
+              data.getUint32(third+i,true) | data.getUint32(last+i,true);
+            changed |= write(p++, (bits & masks[u]) !== 0);
+          }
+        } else {
+          for (let u = 0; u < w; u++) changed |= write(p++, active(input,pitch,start,end,u));
         }
       } else {
         for (let u = 0; u < w; u++) changed |= write(p++, wide(data,start,end,pitch,u));
@@ -158,6 +171,14 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
           const i = index%width-x, j = Math.floor(index/width)-y;
           if (i>=0 && i<cols && j>=0 && j<rows)
             base[Math.floor(j*h/rows)*w + Math.floor(i*w/cols)] = 1;
+        }
+      } else if (single) {
+        // At one cell per pixel the unpadded occupancy rows are already
+        // in palette order, including when zoomed into a subrectangle.
+        const input = circuit.occupied;
+        for (let v = 0; v < h; v++) {
+          const start = (y+v)*width + x;
+          base.set(input.subarray(start,start+w),v*w);
         }
       } else full(circuit.occupied, true);
     }
