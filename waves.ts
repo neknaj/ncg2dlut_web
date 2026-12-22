@@ -787,7 +787,14 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     unbindPort: cells.onRemove,
     get recording() { return !frozen && active.size > 0; },
     capture() {
-      if (!active.size || source || frozen || captured!==undefined || active.size>128) return;
+      if (!active.size || frozen || captured!==undefined || active.size>128) return;
+      // Only held boundary inputs can be proven constant for the whole
+      // batch. If a driver just changed one, record the first edge normally.
+      if (source) {
+        for (const {signal:{read},previous} of active.values()) {
+          if (previous!==undefined && (read.probe || read()!==previous)) return;
+        }
+      }
       const sites=probes();
       if (buffer?.points!==sites) buffer=new ProbeWindow(sites);
       else buffer.clear();
