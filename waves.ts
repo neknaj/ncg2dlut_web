@@ -3,7 +3,7 @@ import { inputColor, outputColor } from "./signals.ts";
 import { canvasReadout, readout } from "./readout.ts";
 import { setupDecoder } from "./decode.ts";
 import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
-import { portConnections, type Port } from "./ports.ts";
+import { connectedSignals, type Port } from "./ports.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
 type Signal = { id: string; label: string; input: boolean; read(): number };
@@ -43,9 +43,8 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   let page = config.page;
   // Each pin has two slots, input then output. Only the active page needs
   // labels and readers, even on a board with every edge connected.
-  let connected: number[] = [];
+  const connections = connectedSignals(circuit,ports);
   let shownIO: Signal[] = [];
-  let ioRevision = -1;
   follow.checked = config.follow;
   type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void;
     drawn?: number; gridKey?: string; previous?: number };
@@ -499,6 +498,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
 
   function updateIOPage() {
+    const connected = connections.slots;
     const pages = Math.ceil(connected.length/ioPageSize);
     page = Math.min(page,Math.max(0,pages-1));
     ioPage.hidden = !followIO.checked || pages<2;
@@ -515,19 +515,6 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     }
     shownIO = followIO.checked ? connected.slice(page*ioPageSize,(page+1)*ioPageSize)
       .map(slot=>portSignals(ports[slot>>1])[slot&1]) : [];
-  }
-  function scanIO() {
-    if (ioRevision===circuit.layoutRevision) return false;
-    ioRevision=circuit.layoutRevision;
-    const next:number[] = [];
-    ports.forEach((port,i)=>{
-      const {input,output} = portConnections(circuit,port.side,port.index);
-      if (input) next.push(2*i);
-      if (output) next.push(2*i+1);
-    });
-    if (next.length===connected.length && next.every((s,i)=>s===connected[i])) return false;
-    connected=next;
-    return true;
   }
   function refreshSelection() {
     if (captured!==undefined) clear();
@@ -557,7 +544,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
   follow.onchange = () => { refreshSelection(); changed(); };
   followIO.onchange = () => {
-    if (followIO.checked) scanIO();
+    if (followIO.checked) connections.sync();
     updateIOPage();
     refreshSelection();
     changed();
@@ -748,7 +735,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     get labelRevision() { return labelRevision; },
     initial: config.initial,
     syncIO() {
-      if (followIO.checked && scanIO()) {
+      if (followIO.checked && connections.sync()) {
         const previous = shownIO;
         updateIOPage();
         if (previous.length!==shownIO.length || previous.some((s,i)=>s!==shownIO[i])) refreshSelection();
@@ -774,7 +761,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       const first = selected === -1;
       selected = index;
       if (first) {
-        if (followIO.checked) scanIO();
+        if (followIO.checked) connections.sync();
         updateIOPage();
       }
       if (follow.checked || first) refreshSelection();

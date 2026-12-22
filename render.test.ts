@@ -1,5 +1,5 @@
 import { paintSegments, segmentAtlas, segmentSize } from "./segments.ts";
-import { connections } from "./ports.ts";
+import { connectedSignals, connections, portConnections, type Port } from "./ports.ts";
 import { splitLabels, labelSuffix } from "./analyzer.ts";
 import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
 import { runFrame, speedPosition, speedValue } from "./speed.ts";
@@ -72,6 +72,35 @@ for (let d=0;d<4;d++) {
     check(got.input===used && got.output===(n!==0 && bit===d),"port dependency "+d+"/"+n);
   }
 }
+// Check incremental edits against an independent scan in physical pin
+// order. Thin boards, corners and skipped edits have multiple affected pins.
+for (const [width,height] of [[1,1],[1,15],[16,1],[18,29],[2049,513]]) {
+  const board=await createCircuit(width,height);
+  const ports: Pick<Port,"side"|"index">[]=[];
+  for (let x=1;x<=width;x++) ports.push({side:"up",index:x});
+  for (let y=1;y<=height;y++) ports.push({side:"left",index:y},{side:"right",index:y});
+  for (let x=1;x<=width;x++) ports.push({side:"down",index:x});
+  const signals=connectedSignals(board,ports);
+  const values=[0xfedcba9876543210n,0n,0xffffffffffffffffn,0x2222222200000000n,0x1248421881248421n];
+  let previous="";
+  for (let i=0;i<80;i++) {
+    const x=[1,width,1,width,1+i%width,1,1+i%width][i%7];
+    const y=[1,1,height,height,1,1+i%height,1+i%height][i%7];
+    board.setLut(x,y,values[i%values.length]);
+    if (i%9===0) continue;
+    const expected:number[]=[];
+    ports.forEach(({side,index},pin)=>{
+      const {input,output}=portConnections(board,side,index);
+      if(input) expected.push(2*pin);
+      if(output) expected.push(2*pin+1);
+    });
+    check(signals.sync()===(expected.join()!==previous),"detect changed boundary signals");
+    check(!signals.sync() && signals.slots.join()===expected.join(),"maintain I/O page order");
+    previous=expected.join();
+  }
+  board.dispose();
+}
+
 const reference: number[] = [];
 for (let tick = 0; tick < 3 * sampleLimit; tick++) {
   const value = Number(tick % 7 < 2);

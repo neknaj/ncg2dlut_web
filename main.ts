@@ -2,7 +2,7 @@ import { Cells } from "./viewport.ts";
 import { workspace, localBytes, exportProject, projectName, renameProject, saveView } from "./history.ts";
 import { createCircuit, loadEvents, type Circuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
-import { describePort, portConnections, type Port } from "./ports.ts";
+import { boundaryPins, describePort, portConnections, type Port } from "./ports.ts";
 import { setupIO } from "./io.ts";
 import { welcomeScreen } from "./welcome.ts";
 import { runFrame, speedControl } from "./speed.ts";
@@ -351,13 +351,16 @@ async function start(width: number, height: number,
       badge.classList.toggle("rs", circuit.eventMode);
       badge.title = tick.title = circuit.eventMode ? "Rust / Wasm" : "WAT";
     }
-    const relabel = portLayout !== circuit.layoutRevision || portLabels !== waves.labelRevision;
+    const edited = portLayout+1===circuit.layoutRevision ? circuit.editedCell : undefined;
+    const pins = edited===undefined ? undefined : boundaryPins(width,height,edited);
+    const relabelAll = portLabels!==waves.labelRevision || (!pins && portLayout!==circuit.layoutRevision);
     visible.forEach(i => {
       const { button, high, driven } = ports[i];
       if (!button) return;
       const output = !!ports[i].output();
       const flags = (driven ? 4 : 0) + Number(high) * 2 + Number(output);
       const diff = previousPorts[i] ^ flags;
+      const relabel = relabelAll || pins?.includes(i);
       if (!relabel && !diff) return;
       if (relabel || previousPorts[i] < 0 || (diff & 4) || (!driven && (diff & 2)))
         describePort(circuit,ports[i],waves.labels,waves.watchedInput(ports[i]));
