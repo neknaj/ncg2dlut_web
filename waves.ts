@@ -54,6 +54,8 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   let followed = new Set<string>();
   let lastTick = -1;
   traces.replaceChildren();
+  let scrolled = false;
+  traces.onscroll = () => { scrolled = traces.scrollTop > 0; };
   const axes: {canvas: HTMLCanvasElement; show: ReturnType<typeof canvasReadout>; key: string}[] = [];
   let cursor: number | undefined;
 
@@ -264,9 +266,11 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   function updateButton(label: string) {
     const button = active.get(label)!.row.querySelector("button")!;
     const fixed = pinned.has(label);
-    button.textContent = fixed ? "×" : "＋";
     const automaticRow = followed.has(label) || shownIO.some(s=>s.label===label);
-    button.title = label + (fixed ? (automaticRow ? " の固定を解除" : " を削除") : " を固定");
+    const title = label + (fixed ? (automaticRow ? " の固定を解除" : " を削除") : " を固定");
+    if (button.title === title) return;
+    button.textContent = fixed ? "×" : "＋";
+    button.title = title;
     button.setAttribute("aria-label", button.title);
     button.onclick = () => {
       const {signal} = active.get(label)!;
@@ -401,17 +405,27 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const rows = new Map<string, HTMLElement>();
     for (const {row} of active.values()) rows.set(row.dataset.key!, row);
     const keys = orderedKeys();
+    // Leave stable rows and their canvases mounted. A new automatic
+    // signal usually changes only one position in the ordered list.
+    let next = traces.querySelector<Element>(".trace");
     for (const key of keys) {
       const row = rows.get(key);
-      if (row) traces.append(row);
+      if (!row) continue;
+      if (row!==next) traces.insertBefore(row,next);
+      else {
+        next = row.nextElementSibling;
+        while (next && !next.classList.contains("trace")) next = next.nextElementSibling;
+      }
     }
-    trigger.replaceChildren(new Option("トリガーなし", ""));
+    const options = document.createDocumentFragment();
+    options.append(new Option("トリガーなし", ""));
     const inputs=keys.some(key=>rows.has(key) && externalInput(key));
-    if (inputs) trigger.add(new Option("外周入力のいずれか","ext"));
+    if (inputs) options.append(new Option("外周入力のいずれか","ext"));
     for (const key of keys) {
       const row = rows.get(key);
-      if (row) trigger.add(new Option(row.querySelector("span")!.textContent!, key));
+      if (row) options.append(new Option(row.querySelector("span")!.textContent!, key));
     }
+    trigger.replaceChildren(options);
     if (!rows.has(source) && !(inputs && source==="ext")) source = "";
     trigger.value = source;
     decoder.setLines(keys.flatMap(key => {
@@ -497,6 +511,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     };
   }
 
+  let previousPage = -1;
   function updateIOPage() {
     const connected = connections.slots;
     const pages = Math.ceil(connected.length/ioPageSize);
@@ -505,13 +520,22 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     if (ioPage.hidden) {
       if (ioPage.length) ioPage.replaceChildren();
     } else {
-      const options = document.createDocumentFragment();
-      for (let i=0; i<pages; i++) {
-        const end = Math.min((i+1)*ioPageSize,connected.length);
-        options.append(new Option((i*ioPageSize+1)+"–"+end+" / "+connected.length,String(i)));
+      // Only the selected option displays the total. All other full
+      // ranges keep their labels when a signal is added or removed.
+      const label = (i:number) => (i*ioPageSize+1)+"–"+Math.min((i+1)*ioPageSize,connected.length)
+        +(i===page ? " / "+connected.length : "");
+      const last = ioPage.length-1;
+      if (ioPage.length>pages) ioPage.length=pages;
+      if (ioPage.length<pages) {
+        const options = document.createDocumentFragment();
+        for (let i=ioPage.length; i<pages; i++) options.append(new Option(label(i),String(i)));
+        ioPage.append(options);
       }
-      ioPage.replaceChildren(options);
-      ioPage.value = String(page);
+      for (const i of [previousPage,page,last,pages-1]) {
+        if (i>=0 && i<pages && ioPage.options[i].text!==label(i)) ioPage.options[i].text=label(i);
+      }
+      ioPage.selectedIndex = page;
+      previousPage = page;
     }
     shownIO = followIO.checked ? connected.slice(page*ioPageSize,(page+1)*ioPageSize)
       .map(slot=>portSignals(ports[slot>>1])[slot&1]) : [];
@@ -534,11 +558,14 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     for (const signal of shownIO) ensureRow(signal);
     for (const signal of outputs) ensureRow(signal);
     for (const [label, {signal, row}] of active) {
-      row.dataset.key = followed.has(label) ? "s" + signal.id.at(-1) : signal.id;
+      const key = followed.has(label) ? "s" + signal.id.at(-1) : signal.id;
+      if (row.dataset.key !== key) row.dataset.key = key;
       updateButton(label);
     }
     arrange();
-    traces.scrollTop = 0;
+    // Setting scrollTop after inserting rows forces synchronous layout,
+    // even when the panel is already at the top.
+    if (scrolled) traces.scrollTop = 0;
     cursor = undefined;
     redraw();
   }
