@@ -288,17 +288,27 @@ async function start(width: number, height: number,
     render(!stepping);
     if (!running && button) warnPort(button);
   }
-  function addPort(side: Side, index: number) {
-    const high = demoHigh && side==="left" && index===3;
-    if (high) circuit.setInput(side,index,true);
-    ports.push({side, index, high, toggle, output: circuit.outputReader(side, index)});
+  // A full-size board has 32,768 pins. Only mounted buttons, watched
+  // traces and I/O devices need a reader with a live probe.
+  class Pin implements Port {
+    readonly side: Side;
+    readonly index: number;
+    high: boolean;
+    toggle = toggle;
+    private reader?: Port["output"];
+    constructor(side: Side, index: number) {
+      this.side = side;
+      this.index = index;
+      this.high = demoHigh && side==="left" && index===3;
+      if (this.high) circuit.setInput(side,index,true);
+    }
+    get output() {
+      return this.reader ??= circuit.outputReader(this.side, this.index);
+    }
   }
-  for (let x=1; x<=width; x++) addPort("up",x);
-  for (let y=1; y<=height; y++) {
-    addPort("left",y);
-    addPort("right",y);
-  }
-  for (let x=1; x<=width; x++) addPort("down",x);
+  for (let x=1; x<=width; x++) ports.push(new Pin("up",x));
+  for (let y=1; y<=height; y++) ports.push(new Pin("left",y),new Pin("right",y));
+  for (let x=1; x<=width; x++) ports.push(new Pin("down",x));
 
   function portTitle(button:HTMLButtonElement, flags:number) {
     button.title=button.dataset.description+"  in:"+((flags>>1)&1)+" out:"+(flags&1);
