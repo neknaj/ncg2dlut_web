@@ -8,7 +8,7 @@ const palette = new Uint32Array(Uint8Array.of(
   8,8,8,255, 122,122,122,255, 255,160,32,255, 255,160,32,255,
 ).buffer);
 type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes"> &
-  Partial<Pick<Circuit, "occupiedSites" | "occupiedCount" | "initialLow" | "editedCell" | "activeRows">>;
+  Partial<Pick<Circuit, "occupiedSites" | "occupiedCount" | "initialLow" | "editedCell" | "activeRows" | "phaseKey">>;
 type Bounds = Omit<Region, "size">;
 
 export function fullSizeMap(width:number, height:number, pitch:number, ratio:number) {
@@ -32,6 +32,8 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
   // even a small image can represent millions of cells.
   const partialLimit = Math.max(1, output.length/8, cols*rows/256);
   let lastLayout = -1, lastState = -1, pass = 0;
+  let phases: WeakMap<object, Uint32Array> | undefined;
+  let displayed: Uint32Array | undefined;
 
   function active(input: Readonly<Uint8Array>, pitch: number, start: number, end: number, u: number) {
     const a = left[u], b = left[u+1];
@@ -151,6 +153,11 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     const state = circuit.stateRevision;
     const layout = lastLayout !== circuit.layoutRevision;
     if (!layout && state === lastState) return;
+    const key=circuit.phaseKey;
+    if (layout || !key) {
+      phases=undefined;
+      displayed=undefined;
+    }
     if (lastLayout+1 === circuit.layoutRevision && state === lastState && circuit.editedCell !== undefined) {
       lastLayout = circuit.layoutRevision;
       const index = circuit.editedCell;
@@ -212,6 +219,23 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
         output[p] = color;
       }
       return changed ? {x:0,y:0,cols:w,rows:h} : undefined;
+    }
+    if (key) {
+      // Keep the projection for each of the two live buffers. Distinct
+      // phases can look identical at this zoom level.
+      phases ??= new WeakMap();
+      const pixels=phases.get(key);
+      if (pixels) {
+        if (displayed===pixels) return;
+        output.set(pixels);
+        displayed=pixels;
+      } else {
+        const changed=full(circuit.states, false);
+        if (changed || !displayed) displayed=output.slice();
+        phases.set(key,displayed);
+        if (!changed) return;
+      }
+      return {x:0,y:0,cols:w,rows:h};
     }
     if (changes && changes.length <= partialLimit) return partial(circuit.states, changes);
     if (full(circuit.states, false)) return {x:0, y:0, cols:w, rows:h};

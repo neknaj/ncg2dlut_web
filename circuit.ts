@@ -44,7 +44,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   const runtime = await loadRuntime(memory);
   const luts = new DataView(memory.buffer, header, lutSize);
   const bytes = new Uint8Array(memory.buffer, header, lutSize);
-  let layoutRevision = 0, stateRevision = 0;
+  let layoutRevision = 0, stateRevision = 0, pairedRevision = -1;
   let indexedRevision = 0, indexedCount: number | undefined = 0;
   let editedCell: number | undefined;
   let changedCells: Uint32Array | undefined;
@@ -403,6 +403,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       stateRevision++;
     }
     initial=false;
+    pairedRevision=frame.paired ? stateRevision : -1;
     if (typeof observer==="object") observer.record();
     return frame.ticks;
   }
@@ -693,6 +694,11 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     get occupiedCount() { return indexedRevision === layoutRevision ? indexedCount : sites?.size; },
     get occupied(): Readonly<Uint8Array> { return occupied; },
     get occupiedSites(): ReadonlySet<number> | undefined { return sites; },
+    // While the worker reuses a verified phase, the identity of its
+    // transferred board also identifies the unchanged interior.
+    get phaseKey():object | undefined {
+      return remote && pairedRevision===stateRevision ? current : undefined;
+    },
     get initialLow() { return initial; },
     captureRect, replaceRect,
     getLut(x: number, y: number) {

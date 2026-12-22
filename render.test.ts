@@ -502,6 +502,37 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
   const cell = (x:number, y:number) => (y+view.y)*width + x+view.x;
   const state = (i:number) => i + 2*Math.floor(i/width) + stride+1;
+  // Two verified phases share a projection only if the visible pixels
+  // match. An edit, a new snapshot or a reset invalidates that mapping.
+  {
+    const a=source.states.slice(), b=a.slice();
+    a[state(cell(0,0))]=1;
+    b[state(cell(16,10))]=1;
+    const model={...source,phaseKey:undefined as object | undefined,occupied:source.occupied.slice()};
+    const pixels=new Uint32Array(w*h);
+    const render=reducedPixels(model,view,w,h,pixels);
+    function display(board:typeof a, paired=true) {
+      model.phaseKey=paired ? board : undefined;
+      model.states=board;
+      model.stateRevision++;
+      const expected=new Uint32Array(w*h);
+      reducedPixels({...model,phaseKey:undefined},view,w,h,expected)();
+      const dirty=render();
+      check(pixels.every((value,i)=>value===expected[i]),"reduced phase pixels");
+      return !!dirty;
+    }
+    check(display(a) && display(b) && display(a) && !display(a),"restore a previous projected frame");
+    model.occupied[cell(0,0)]=1;
+    model.layoutRevision++;
+    check(display(b) && display(a) && display(b),"refresh both phases after an edit");
+    const c=b.slice();
+    c[state(cell(16,10))]=8;
+    check(!display(c) && !display(b),"skip identical projected colours");
+    b.fill(0);
+    check(display(b,false),"resume non-periodic updates");
+    model.initialLow=true;
+    check(!display(b,false),"reset the phase cache");
+  }
   for (const entries of [new Set<number>(), new Set([cell(-1,0),cell(0,0),cell(16,10)]), undefined]) {
     const loaded = {...source, initialLow:true, occupiedSites:entries,
       occupiedCount:entries?.size ?? width*height,
