@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: neknaj/ncg2dlut_rs
-          ref: ed32427490a3351e70f0515c9b809d33828736f3
+          ref: ee7b7eebb0f1b2c135993844c9cbbb09b2ee304a
           path: ncg2dlut_rs
       - uses: actions/checkout@v6
         with:
