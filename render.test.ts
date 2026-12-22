@@ -1,7 +1,7 @@
 import { paintSegments, segmentAtlas, segmentSize } from "./segments.ts";
 import { connectedSignals, connections, portConnections, type Port } from "./ports.ts";
 import { splitLabels, labelSuffix } from "./analyzer.ts";
-import { moved, ProbeWindow, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
+import { moved, ProbeWindow, readAnalyzer, triggered, sampleLimit, Samples, WaveView } from "./analyzer.ts";
 import { runFrame, speedPosition, speedValue, workerBudget } from "./speed.ts";
 import { FrameRates } from "./rates.ts";
 import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
@@ -115,6 +115,36 @@ const slowed = audio.rate(0.1, 0.05, 0);
 check(slowed >= 0.45 && slowed <= 0.5, "audio slows under load");
 check(audio.rate(0.4, 0.21, 0.12) > slowed, "audio speed recovers");
 check(audio.rate(0.5, 0.22, 0) === 0.25 && audio.rate(1.5, 0.22, 0) === 1, "pitch compensation limits and resume");
+// Compare the exact visible suffix across wrap, zoom, paused edits, and reset.
+{
+  const history = new Samples();
+  const view = new WaveView();
+  let last = "";
+  function checkView(count:number) {
+    const expected = history.snapshot().slice(-count).join("");
+    check(view.update(history,count)===(last!==expected),"visible waveform revision");
+    check(view.values.subarray(0,view.length).join("")===expected,"visible waveform samples");
+    last=expected;
+  }
+  checkView(32);
+  for (let i=0;i<sampleLimit+37;i++) {
+    history.record(i&1);
+    checkView(32);
+  }
+  history.record(1);
+  history.record(0);
+  checkView(32); // Same phase after one period.
+  history.record(1);
+  checkView(32);
+  history.record(0,true);
+  checkView(32);
+  for (const n of [4,8,17,511,512,16]) checkView(n);
+  history.clear();
+  checkView(16);
+  history.record(0);
+  checkView(16);
+}
+
 const samples = new Samples();
 const aliases = new Map([["iL3","TX!!:a+b&1"],["o1-3R","信号!"]]);
 const parsed = splitLabels("1.32" + labelSuffix(aliases));

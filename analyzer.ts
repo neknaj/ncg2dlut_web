@@ -79,6 +79,28 @@ export class Samples {
   }
 }
 
+// The history advances on every tick. A complete period can leave the
+// visible part of the waveform identical to the previous frame.
+export class WaveView {
+  readonly values = new Uint8Array(sampleLimit);
+  length = 0;
+
+  update(history:Samples, count:number) {
+    const n = Math.min(count,history.length);
+    const start = history.length-n;
+    let changed = n!==this.length;
+    for (let i=0;i<n;i++) {
+      const value = history.at(start+i)!;
+      if (this.values[i]!==value) {
+        this.values[i]=value;
+        changed=true;
+      }
+    }
+    this.length=n;
+    return changed;
+  }
+}
+
 // One frame can contain many small synchronous Wasm calls. No input, device
 // or trigger can observe the overwritten prefix of an unarmed capture.
 export class ProbeWindow {

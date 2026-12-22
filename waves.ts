@@ -2,7 +2,7 @@ import type { Circuit, SignalReader } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
 import { canvasReadout, readout } from "./readout.ts";
 import { setupDecoder } from "./decode.ts";
-import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, ProbeWindow, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered } from "./analyzer.ts";
+import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, ProbeWindow, readAnalyzer, sampleLimit, Samples, sides, splitLabels, triggered, WaveView } from "./analyzer.ts";
 import { connectedSignals, type Port } from "./ports.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
@@ -50,7 +50,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   let shownIO: Signal[] = [];
   follow.checked = config.follow;
   type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void;
-    drawn?: number; gridKey?: string; previous?: number; slot?: number };
+    drawn?: number; gridKey?: string; view?: WaveView; previous?: number; slot?: number };
   const active = new Map<string, Trace>();
   let points: Uint16Array | undefined;
   let buffer: ProbeWindow | undefined;
@@ -202,27 +202,29 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const width = widths.get(canvas);
     if (!width) return;
     const key = width + scaleKey;
-    if (trace.drawn === history.revision && trace.gridKey === key) return;
+    const sameGrid = trace.gridKey === key;
+    if (sameGrid && trace.drawn === history.revision) return;
     trace.drawn = history.revision;
     trace.gridKey = key;
+    const view = trace.view ??= new WaveView();
+    if (!view.update(history,count) && sameGrid) return;
     const color = signal.input ? inputColor : outputColor;
     show(String(history.at(-1 - (cursor ?? 0)) ?? "–"));
     const ctx = prepare(canvas, width, height);
     const pitch = width / count;
-    const start = Math.max(0, history.length - count);
-    const left = width - (history.length - start) * pitch;
+    const left = width - view.length * pitch;
     ctx.fillStyle = color.off;
-    for (let i = start; i < history.length; i++) {
-      if (history.at(i)) ctx.fillRect(left + (i - start) * pitch, 5, pitch, height - 10);
+    for (let i = 0; i < view.length; i++) {
+      if (view.values[i]) ctx.fillRect(left + i * pitch, 5, pitch, height - 10);
     }
     grid(ctx, width, height);
     ctx.strokeStyle = color.on;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    for (let i = start; i < history.length; i++) {
-      const y = history.at(i) ? 5 : height - 5;
-      ctx.lineTo(left + (i - start) * pitch, y);
-      ctx.lineTo(left + (i - start + 1) * pitch, y);
+    for (let i = 0; i < view.length; i++) {
+      const y = view.values[i] ? 5 : height - 5;
+      ctx.lineTo(left + i * pitch, y);
+      ctx.lineTo(left + (i + 1) * pitch, y);
     }
     ctx.stroke();
   }
