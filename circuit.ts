@@ -366,7 +366,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   }
 
   function swap(padded?:Uint8Array, rows?:Uint8Array) {
-    if (current.buffer!==memory.buffer) remote?.recycle(current);
+    if (current.buffer!==memory.buffer) remote?.recycle(current,
+      rowActivity?.revision===stateRevision ? rowActivity.rows : undefined);
     if (padded) current=padded;
     else {
       current=next;

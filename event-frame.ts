@@ -10,6 +10,7 @@ export interface Events {
   paddedSnapshot?(target?:Uint8Array): Uint8Array | undefined;
   activeRows?(): Uint8Array | undefined;
   takeChanges?(): Uint32Array | undefined;
+  repeatsAfterTwo?(): boolean;
   free(): void;
 }
 export type EventFactory = new (w: number, h: number, luts: BigUint64Array) => Events;
@@ -37,6 +38,8 @@ export type Command = {
   inputs: [number, number, boolean][];
   // A retired frame, never the board that the UI is still displaying.
   spare?: Uint8Array;
+  // The UI still holds both phases of a verified two-tick cycle.
+  hasAlternate?: boolean;
   init?: {width: number; height: number; base: string; entries?: SparseLayout};
 };
 
@@ -49,6 +52,8 @@ export type Frame = {
   // the input edges and is already in the renderer's memory layout.
   snapshot?: Uint8Array;
   padded?: boolean;
+  // The board already alternated at the start of this batch.
+  paired?: boolean;
   // Interior row y is LOW when activeRows[y-1] is zero.
   activeRows?: Uint8Array;
   // Tick-major states for the observed cells before the final tick.
@@ -66,6 +71,10 @@ export function simulate(engine: Events, command: Command, now=()=>performance.n
   const window = stride ? Math.max(1,Math.floor(65536/stride)) : 2048;
   const max = command.observe ? Math.min(command.limit,2048,window) : command.limit;
   const ends = command.observe === true ? new Uint32Array(max) : undefined;
+  // Check before stepping. The batch that discovers a cycle may still
+  // include a nonperiodic prefix. A full transition observer needs every
+  // intermediate board even when the final board repeats.
+  const paired = !ends && engine.repeatsAfterTwo?.();
   let samples: Uint8Array | undefined;
   const parts: Uint32Array[] = [];
   let snapshot: Uint8Array | undefined;
@@ -74,6 +83,8 @@ export function simulate(engine: Events, command: Command, now=()=>performance.n
   function collect() {
     const part=engine.takeChanges?.();
     if (!part) {
+      // Consume the dirty set even when both endpoints are already known.
+      if (paired && (ticks%2===0 || command.hasAlternate)) return;
       snapshot=engine.paddedSnapshot?.(command.spare);
       padded=!!snapshot;
       snapshot ??= engine.snapshot();
@@ -127,6 +138,6 @@ export function simulate(engine: Events, command: Command, now=()=>performance.n
   // empty rows here, without making the UI scan those cells again.
   const activeRows = padded && snapshot && snapshot.length > 4_194_304
     ? engine.activeRows?.() : undefined;
-  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot,padded,activeRows,
+  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot,padded,activeRows,paired,
     samples:samples?.subarray(0,(ticks-1)*stride)};
 }

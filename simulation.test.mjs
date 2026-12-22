@@ -412,6 +412,26 @@ if (!isMainThread) {
       assert.equal(done,17);
       assert.equal(observed,done);
       assert.deepEqual(large.activeRows,new Uint8Array(h));
+      // An even batch keeps the displayed board. The next odd batch
+      // must restore the other phase and its matching row flags.
+      const low=large.states;
+      assert.equal(await large.stepFrame(1,0),1);
+      const high=large.states;
+      assert.equal(await large.stepFrame(18,10000),18);
+      assert.ok(large.states===high);
+      assert.equal(await large.stepFrame(1,0),1);
+      assert.ok(large.states===low);
+      assert.deepEqual(large.activeRows,new Uint8Array(h));
+      assert.equal(await large.stepFrame(1,0),1);
+      assert.ok(large.states===high);
+      assert.deepEqual(large.activeRows,expected);
+      // A held input is part of the snapshot, even for an unwired row.
+      large.setInput("left",h,false);
+      for (let i=0;i<7;i++) {
+        assert.equal(await large.stepFrame(1,0),1);
+        assert.equal(large.states[h*(w+2)],0);
+        assert.equal(large.getState(1,1),15*(i%2));
+      }
       large.selectWat();
       large.step();
       assert.equal(large.activeRows,undefined);
