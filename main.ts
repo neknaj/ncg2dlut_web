@@ -7,6 +7,7 @@ import { setupIO } from "./io.ts";
 import { welcomeScreen } from "./welcome.ts";
 import { runFrame, speedControl } from "./speed.ts";
 import { readout } from "./readout.ts";
+import { rateDisplay } from "./rates.ts";
 import { setupEditor, layout } from "./editor.ts";
 import { createBinary, fragment, address, fileDimensions, historyLimit, historyBytes, unpack, type Design } from "./binary.ts";
 import { sealHistory, validateHistory } from "./history-image.ts";
@@ -240,6 +241,7 @@ async function start(width: number, height: number,
   const cells = new Cells();
   const ports: Port[] = [];
   let ticks = 0;
+  const rates = rateDisplay(() => ticks);
   let stepping = false, simulation = 0, inputChanged = false;
   let timer: number | undefined;
   let frame: number | undefined;
@@ -378,6 +380,7 @@ async function start(width: number, height: number,
     editor.paintSelection();
     if (record) waves.record(ticks);
     else waves.redraw();
+    rates.present(ticks);
   }
 
   function advance() {
@@ -439,6 +442,7 @@ async function start(width: number, height: number,
     }
   }
   function stop() {
+    rates.stop();
     if (pending) { render(false); pending = false; }
     if (!running) showTick("tick " + ticks, true);
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -453,6 +457,7 @@ async function start(width: number, height: number,
   function run() {
     hideWarning();
     stop();
+    rates.start();
     const speed = io.timing.target() ? 0 : interval;
     io.timing.reset();
     if (speed <= 0) {
@@ -680,6 +685,7 @@ async function start(width: number, height: number,
     for (const port of ports) port.high = false;
     io.reset();
     ticks = 0;
+    if (running) rates.start();
     waves.clear();
     render();
   }

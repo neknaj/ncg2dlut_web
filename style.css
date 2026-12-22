@@ -47,6 +47,9 @@ a { color: #ddd }
 /* Isolate changing counters so text updates do not relayout the circuit grid. */
 .tick-slot { position: relative; flex: 1; min-width: 9ch; height: 1.5em; font: 16px monospace; text-align: right }
 #tick { position: absolute; inset: 0; contain: strict; white-space: nowrap; line-height: 1.5 }
+.rates { flex: 1 1 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; font: 12px/1.25 monospace; color: #bbb }
+.rates output { display: block; height: 21px; contain: strict; color: #eee; font: 14px/1.5 monospace }
+.rates canvas { margin-inline: auto }
 #rules { margin: 10px 0 }
 #rules div { display: grid; grid-template-columns: 18px minmax(0,1fr) repeat(4, 24px); align-items: center; gap: 2px; margin: 4px 0 }
 #rules select { width: 100%; min-width: 0; height: 27px; font-size: 13px; padding-inline: 1px }

@@ -3,6 +3,7 @@ import { connectedSignals, connections, portConnections, type Port } from "./por
 import { splitLabels, labelSuffix } from "./analyzer.ts";
 import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
 import { runFrame, speedPosition, speedValue } from "./speed.ts";
+import { FrameRates } from "./rates.ts";
 import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
 import { createCircuit } from "./circuit.ts";
 import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
@@ -15,6 +16,26 @@ import { loadLut, U, L, D, R } from "@neknaj/ncg2dlut-wat";
 function check(ok: boolean, label: string) {
   if (!ok) throw new Error(label);
 }
+
+const meter = new FrameRates();
+const baseline = 2 ** 32 + 12;
+meter.reset(baseline, 100);
+meter.present(baseline, 101);
+meter.present(baseline + 5, 120);
+meter.present(baseline + 7, 120);
+meter.present(baseline + 7, 130);
+meter.present(baseline + 11, 200);
+const measured = meter.sample(1350)!;
+check(measured.fps === 1.6 && measured.tps === 8.8 && measured.perFrame === 5.5,
+  "coalesce presented ticks, exclude redraws and divide by wall time");
+const idle = meter.sample(2350)!;
+check(idle.fps === 0 && idle.tps === 0 && idle.perFrame === undefined, "no frames during idle window");
+meter.present(baseline + 17, 2500);
+meter.reset(0, 2700);
+meter.present(1, 3200);
+meter.present(2, 3700);
+const slow = meter.sample(3700)!;
+check(slow.fps === 2 && slow.tps === 2 && slow.perFrame === 1, "fresh sample after reset at 500 ms/tick");
 
 const period = timebase(62.5, "ns");
 for (const limit of [0,1,2,7,32,128,513,65535]) {

@@ -60,6 +60,11 @@
           <select id="delay-unit" aria-label="実行速度の単位"><option>ms/tick</option><option>tick/frame</option></select>
         </div>
         <div id="synced-speed" hidden><span></span> <button id="manual-speed">手動に戻す</button></div>
+        <div class="rates" role="group" aria-label="実測速度">
+          <div title="1 秒あたりに tick が進んだフレーム数"><span id="frame-unit">frame/sec</span><output id="frame-rate" aria-labelledby="frame-unit" aria-live="off">—</output></div>
+          <div title="1 秒あたりの実行 tick 数"><span id="tick-unit">tick/sec</span><output id="tick-rate" aria-labelledby="tick-unit" aria-live="off">—</output></div>
+          <div title="盤面の更新 1 回あたりの平均 tick 数"><span id="batch-unit">tick/frame</span><output id="ticks-per-frame" aria-labelledby="batch-unit" aria-live="off">—</output></div>
+        </div>
       </div>
       <h2>cell <span id="selected"></span></h2>
       <div class="presets" role="group" aria-label="セル全体のプリセット">

@@ -4,7 +4,7 @@ export function readout(output: HTMLOutputElement, color: string, counter = fals
 
 // Keep the exact value in the canvas fallback for non-visual clients.
 // A changing Text node in the layout tree invalidates layout on every frame.
-export function canvasReadout(output: HTMLElement, color: string, font: number, width: number, align: "left" | "right") {
+export function canvasReadout(output: HTMLElement, color: string, font: number, width: number, align: "left" | "center" | "right") {
   const canvas = document.createElement("canvas");
   const text = document.createTextNode("");
   canvas.append(text);
@@ -39,6 +39,6 @@ export function canvasReadout(output: HTMLElement, color: string, font: number, 
     }
     text.data = value;
     ctx.clearRect(0,0,width,height);
-    ctx.fillText(value, align === "right" ? width : 0, font * 1.08, width);
+    ctx.fillText(value, align === "right" ? width : align === "center" ? width / 2 : 0, font * 1.08, width);
   };
 }
