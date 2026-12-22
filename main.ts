@@ -266,6 +266,8 @@ async function start(width: number, height: number,
   const ports: Port[] = [];
   let ticks = 0;
   let stepping = false, simulation = 0, inputChanged = false;
+  // Scheduling is independent of the file and local history limits.
+  const offload = width * height >= 512 * 1024;
   let timer: number | undefined;
   let frame: number | undefined;
 
@@ -474,7 +476,7 @@ async function start(width: number, height: number,
   }
 
   function advance() {
-    if (large) { void advanceFrame(1,0,true); return; }
+    if (offload) { void advanceFrame(1,0,true); return; }
     io.step();
     ticks++;
     render();
@@ -482,7 +484,10 @@ async function start(width: number, height: number,
 
   let pending = false;
   // Limit the work between time checks if a quiet board suddenly becomes active.
-  const maxBlock = Math.max(1, Math.min(64, Math.floor(262144 / (width * height))));
+  // Poll active I/O and the scalar engine often. Sample blocks in the
+  // event engine are cheaper and still checked against the frame budget.
+  const maxBlock = Math.max(1, Math.min(64, Math.floor(262_144 / (width * height))));
+  const batchSize = Math.max(1, Math.min(64, Math.floor(2_097_152 / (width * height))));
   function observe(count: number) {
     for (let i = 0; i < count; i++) {
       io.step();
@@ -580,7 +585,7 @@ async function start(width: number, height: number,
         const auto = speed === 0 && due === undefined;
         const budget = auto ? 4 : 8;
         const limit = Math.min(due ?? Infinity, -speed || (circuit.eventMode || due !== undefined ? 65535 : 256));
-        if (large) {
+        if (offload) {
           const ms = auto && circuit.eventMode ? allowance(timestamp,stepping) : budget;
           if (!stepping) void advanceFrame(limit,ms);
           if (pending) { pending = false; render(false); }
@@ -590,13 +595,13 @@ async function start(width: number, height: number,
         const before = ticks;
         // A hidden analyzer or I/O panel can still observe every tick.
         const direct = circuit.eventMode && !io.connected && !waves.recording;
-        const batching = !direct && circuit.canSample && maxBlock>1 && limit>1;
+        const batching = !direct && circuit.canSample && batchSize>1 && limit>1;
         const capture = batching ? waves.capture() : undefined;
         const devices = batching && io.connected ? passiveBatch(capture) : undefined;
         const samples = io.connected ? devices : capture;
         const advance = samples ? (n:number)=>samples.append(n,circuit.stepSamples(n,samples.points))
           : direct ? circuit.stepN : observe;
-        const done = runFrame(limit, maxBlock, budget, advance, () => performance.now() - start);
+        const done = runFrame(limit, samples || direct ? batchSize : maxBlock, budget, advance, () => performance.now() - start);
         if ((direct || samples) && done) {
           ticks += done;
           if (capture) waves.finishCapture(devices?.history ?? capture,ticks);
@@ -610,7 +615,7 @@ async function start(width: number, height: number,
     } else {
       timer = window.setInterval(() => {
         if (io.limit()===0) return;
-        if (large) { if (!stepping) void advanceFrame(1,0); return; }
+        if (offload) { if (!stepping) void advanceFrame(1,0); return; }
         io.step();
         io.timing.consume(1);
         waves.record(++ticks, false);
@@ -801,7 +806,7 @@ async function start(width: number, height: number,
     hideWarning();
     progress(false);
     simulation++;
-    if (large) pending=false;
+    if (offload) pending=false;
     stepping=false;
     inputChanged=false;
     step.disabled=running;
