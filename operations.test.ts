@@ -1,5 +1,6 @@
 import { address, createBinary, fragment, maxBytes, unpack } from "./binary.ts";
 import { createTools } from "./selection.ts";
+import { createCircuit } from "./circuit.ts";
 import { fromLut } from "./editor.ts";
 import { loadLut, L, U, R, D } from "@neknaj/ncg2dlut-wat";
 
@@ -52,6 +53,45 @@ const cut = tools.perform(grid, rect, "cut");
 check(cut.luts![0] === 0n && grid.luts[0] === wire, "cut");
 await rejects(() => tools.perform(grid, { ...rect, x: 2, w: 1 }, "paste"), "bounds");
 check(tools.perform(grid, { ...rect, x: 1 }, "paste").luts![1] === wire, "paste");
+
+// Editor coordinates start at zero. Keep undo rows packed even when the
+// rectangle has a nonzero origin and the circuit has a different stride.
+for (const [w,h] of [[7,6],[2049,513]]) {
+  const board = await createCircuit(w,h);
+  const area = {x:w-4,y:h-3,w:4,h:3};
+  const all = {x:0,y:0,w,h};
+  const values = new BigUint64Array([0n,wire,0n,0xffffffffffffffffn,down,0n,0n,wire,0n,0n,wire,down]);
+  board.setLut(w-4,h,wire);
+  const empty = board.captureRect(area);
+  const revision = board.layoutRevision;
+  const expected = new Set([(h-1)*w+w-5]);
+  check(!board.replaceRect(area,empty) && board.layoutRevision===revision,"unchanged selection");
+  const padded=new BigUint64Array(18);
+  padded.set(values,3);
+  check(board.replaceRect(area,padded.subarray(3,15)),"strided replace");
+  padded.fill(0n);
+  check(board.layoutRevision===revision+1 && board.editedCell===undefined,"bulk edit invalidates one layout");
+  check(empty.every(v=>!v) && board.captureRect(area).join()===values.join(),"independent packed selections");
+  values.forEach((value,i)=>{
+    const x=area.x+i%area.w, y=area.y+Math.floor(i/area.w), j=y*w+x;
+    if (value) expected.add(j);
+    check(board.getLut(x+1,y+1)===value && board.occupied[j]===Number(!!value),"strided index");
+  });
+  if (board.occupiedSites)
+    check(board.occupiedSites.size===expected.size && [...board.occupiedSites].every(i=>expected.has(i)),"sparse edit");
+  const before=board.captureRect(all);
+  check(!board.replaceRect(all,before),"unchanged full rows");
+  await rejects(()=>board.replaceRect({...area,x:area.x+1},values),"right overflow");
+  await rejects(()=>board.replaceRect({...area,y:area.y+1},values),"bottom overflow");
+  await rejects(()=>board.replaceRect(area,values.subarray(1)),"wrong length");
+  await rejects(()=>board.captureRect({...area,x:-1}),"negative selection x");
+  check(board.captureRect(area).join()===values.join(),"no partial edit");
+  board.replaceRect(area,empty);
+  check(board.getLut(w-4,h)===wire && board.occupied.reduce((s,v)=>s+v,0)===1,"preserve neighbor on undo");
+  check(!board.occupiedSites || board.occupiedSites.size===1,"sparse undo");
+  check(board.replaceRect(all,before) && board.captureRect(area).join()===values.join(),"whole-board paste");
+  board.dispose();
+}
 
 const large = { width: 64, height: 64, luts: Array<bigint>(4096).fill(wire) };
 const random = new BigUint64Array(4096);

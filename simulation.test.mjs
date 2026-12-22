@@ -86,9 +86,18 @@ if (!isMainThread) {
       expected.stepN(n);
       assert.equal(n,11);
       assert.deepEqual(actual.states,expected.states);
+      const area={x:1,y:1,w:3,h:2};
+      assert.equal(actual.replaceRect(area,actual.captureRect(area)),false);
+      assert.equal(actual.eventMode,true,"unchanged selection keeps its event engine");
       const interrupted=actual.stepFrame(8,1000,observe);
-      actual.setLut(2,2,0x4444444444444444n);
-      expected.setLut(2,2,0x4444444444444444n);
+      if (dense) {
+        const patch=new BigUint64Array([5n,0n,1n,2n,3n,0xffffffffffffffffn]);
+        assert.equal(actual.replaceRect(area,patch),true);
+        patch.forEach((value,i)=>expected.setLut(i%3+2,Math.floor(i/3)+2,value));
+      } else {
+        actual.setLut(2,2,0x4444444444444444n);
+        expected.setLut(2,2,0x4444444444444444n);
+      }
       assert.equal(await interrupted,0);
       assert.equal(actual.eventMode,false);
       assert.equal(await actual.stepFrame(1,1,observe),1);

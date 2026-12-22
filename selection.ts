@@ -1,7 +1,8 @@
 import { loadEdit, Transform } from "@neknaj/ncg2dlut-wat";
-import { historyLimit as maxCells, type Design } from "./binary.ts";
+import { historyLimit as maxCells } from "./binary.ts";
 
 export type Rect = { x: number; y: number; w: number; h: number };
+type Selection = { width: number; height: number; luts: bigint[] | BigUint64Array };
 export type Operation = "copy" | "cut" | "paste" | "clear" | "fill" | "rotate90" | "rotate270" | "flipX" | "flipY";
 
 export async function createTools() {
@@ -11,7 +12,7 @@ export async function createTools() {
   const words = new BigUint64Array(memory.buffer);
   const clip = maxCells * 8, scratch = clip * 2;
   let cw = 0, ch = 0;
-  function perform(design: Design, rect: Rect, op: Operation) {
+  function perform(design: Selection, rect: Rect, op: Operation) {
     const { width, height, luts } = design;
     const { x, y, w, h } = rect;
     const start = y * width + x;
@@ -20,6 +21,8 @@ export async function createTools() {
     const dw = op === "paste" ? cw : swap ? h : w;
     const dh = op === "paste" ? ch : swap ? w : h;
     if (!dw || !dh) throw new Error("先に範囲をコピーしてください");
+    if (width*height > maxCells || luts.length !== width*height)
+      throw new RangeError("Invalid editing buffer");
     if (x < 0 || y < 0 || w < 1 || h < 1 || x + Math.max(w, dw) > width || y + Math.max(h, dh) > height)
       throw new Error("範囲が盤面からはみ出すため中止");
     const result = { x, y, w: dw, h: dh };
@@ -38,7 +41,7 @@ export async function createTools() {
       edit.clearRect(ptr, width, w, h);
       edit.copyRect(scratch, dw, ptr, width, dw, dh);
     }
-    return { result, luts: Array.from(words.subarray(0, luts.length)) };
+    return { result, luts: words.slice(0, luts.length) };
   }
   return { perform, clipboard: () => ({ w: cw, h: ch }) };
 }

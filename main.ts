@@ -507,15 +507,12 @@ async function start(width: number, height: number,
     waves.dispose();
     circuit.dispose();
   };
-  const whole = {x:0, y:0, w:width, h:height};
-  function snapshot(area = whole): Design {
-    const {x, y, w, h} = area;
+  function snapshot(area: Rect) {
+    const {w, h} = area;
     if (w * h > historyLimit) throw new Error("一度に編集できる範囲は1,048,576セルまで");
-    const luts = Array.from({length:w*h}, (_, i) =>
-      circuit.getLut(x + i % w + 1, y + Math.floor(i / w) + 1));
-    return {width:w, height:h, luts};
+    return {width:w, height:h, luts:circuit.captureRect(area)};
   }
-  const historyStack: {area: Rect; luts: bigint[]}[] = [];
+  const historyStack: {area: Rect; luts: BigUint64Array}[] = [];
   let undoCells = 0;
   undo.disabled = true;
   function remember(area: Rect, luts = snapshot(area).luts) {
@@ -573,14 +570,10 @@ async function start(width: number, height: number,
     render();
     syncLink();
   });
-  function replace(area: Rect, luts: bigint[]) {
+  function replace(area: Rect, luts: BigUint64Array) {
+    if (!circuit.replaceRect(area,luts)) return;
     unsavedFile = large;
-    luts.forEach((value, i) => {
-      const x = area.x + i % area.w + 1, y = area.y + Math.floor(i / area.w) + 1;
-      if (value === circuit.getLut(x, y)) return;
-      circuit.setLut(x, y, value);
-      editor.replace((y - 1) * width + x - 1);
-    });
+    editor.replace(area);
     render();
     syncLink();
   }

@@ -1,4 +1,5 @@
 import type { Circuit } from "./circuit.ts";
+import type { Rect } from "./selection.ts";
 import { paintDiagram } from "./paint.ts";
 import { glyph, inputMask, outputAt, symbols as gateSymbols } from "./glyph.ts";
 import { showSignals } from "./signals.ts";
@@ -382,9 +383,13 @@ export function setupEditor(cells: import("./viewport.ts").Cells, circuit: Circu
   return {
     currentLut, initial: selected, paintSelection,
     select(i: number) { selected = i; render(); },
-    replace(i: number) {
-      edits.delete(i);
-      updateLabel(i);
+    replace({x,y,w,h}: Rect) {
+      const contains = (i:number) => i>=y*width && i<(y+h)*width && i%width>=x && i%width<x+w;
+      // Explicit rules survive a transform if their LUT is unchanged.
+      for (const i of edits.keys()) {
+        if (contains(i) && currentLut(i)!==circuit.getLut(i%width+1, Math.floor(i/width)+1)) edits.delete(i);
+      }
+      for (const i of cells.keys()) if (contains(i)) updateLabel(i);
     },
   };
 }

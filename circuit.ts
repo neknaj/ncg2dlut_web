@@ -2,6 +2,7 @@ import { loadRuntime } from "@neknaj/ncg2dlut-wat";
 import { chunkSize, headerSize as header, readImage, writeImage, type FileJob, type FileMessage, type FileResult } from "./file-image.ts";
 import {eventSession, yieldTask} from "./background.ts";
 import type {EventFactory, Events, Frame} from "./event-frame.ts";
+import type {Rect} from "./selection.ts";
 export {loadEvents} from "./event-frame.ts";
 
 export type Side = "up" | "right" | "down" | "left";
@@ -227,6 +228,74 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     events = undefined;
     compile = false;
     finishBatch();
+  }
+
+  function beginEdit() {
+    if (events || remote) {
+      // Continue a live circuit from its last complete tick. The event
+      // compiler can restart immediately only for an initial LOW board.
+      useWat();
+      if (initial) compile=!!Engine;
+    } else if (pending) finishBatch();
+  }
+
+  // Editor rectangles have a zero-based origin. Copy into independent
+  // packed rows, so undo never retains a reference to the active Wasm heap.
+  function checkArea({x,y,w,h}:Rect) {
+    checkIndex(x+1,width);
+    checkIndex(y+1,height);
+    checkIndex(w,width-x);
+    checkIndex(h,height-y);
+  }
+
+  function captureRect(area:Rect) {
+    checkArea(area);
+    const {x,y,w,h}=area;
+    const result=new BigUint64Array(w*h);
+    const dest=new Uint8Array(result.buffer);
+    if (w===width) dest.set(bytes.subarray(y*width*8,(y+h)*width*8));
+    else for (let row=0;row<h;row++) {
+      const start=((y+row)*width+x)*8;
+      dest.set(bytes.subarray(start,start+w*8),row*w*8);
+    }
+    return result;
+  }
+
+  function replaceRect(area:Rect, luts:BigUint64Array) {
+    checkArea(area);
+    const {x,y,w,h}=area;
+    if (luts.length!==w*h) throw new RangeError("Invalid selection length");
+    const source=new Uint8Array(luts.buffer,luts.byteOffset,luts.byteLength);
+    const first=y*width+x;
+    // Equal rectangles leave a live event simulation intact.
+    const before=new Uint32Array(bytes.buffer,bytes.byteOffset,bytes.length/4);
+    const after=new Uint32Array(source.buffer,source.byteOffset,source.length/4);
+    let changed=false;
+    for (let j=0;j<h && !changed;j++) {
+      const start=2*(first+j*width);
+      for (let k=0;k<2*w;k++) {
+        if (before[start+k]!==after[2*j*w+k]) { changed=true; break; }
+      }
+    }
+    if (!changed) return false;
+    beginEdit();
+    // Commit every row before the next simulation tick. Rebuild the
+    // occupancy index in Wasm only for the modified part of the board.
+    if (sites) for (const i of sites) {
+      if (i>=y*width && i<(y+h)*width && i%width>=x && i%width<x+w) sites.delete(i);
+    }
+    const span=w===width ? w*h : w;
+    for (let k=0, dest=first; k<luts.length; k+=span,dest+=width) {
+      bytes.set(source.subarray(k*8,(k+span)*8),dest*8);
+      const count=runtime.indexLuts(header+dest*8,occupied.byteOffset+dest,span);
+      if (count) {
+        if (sites && sites.size+count>siteLimit) sites=undefined;
+        else indexSites(dest,span);
+      }
+    }
+    editedCell=w*h===1 ? first : undefined;
+    layoutRevision++;
+    return true;
   }
 
   // A sub-grid has the same stride as the board. Shift the state pointers
@@ -539,6 +608,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     get occupied(): Readonly<Uint8Array> { return occupied; },
     get occupiedSites(): ReadonlySet<number> | undefined { return sites; },
     get initialLow() { return initial; },
+    captureRect, replaceRect,
     getLut(x: number, y: number) {
       return luts.getBigUint64(offset(x, y), true);
     },
@@ -548,12 +618,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       }
       const pos = offset(x, y);
       if (luts.getBigUint64(pos,true) === lut) return;
-      if (events || remote) {
-        // The event compiler assumes initial LOW. Continue arbitrary edited
-        // states in the dense runtime until reset instead of losing pulses.
-        useWat();
-        if (initial) compile=!!Engine;
-      } else if (pending) finishBatch();
+      beginEdit();
       luts.setBigUint64(pos, lut, true);
       const active = Number(lut !== 0n);
       occupied[pos / 8] = active;
