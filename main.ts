@@ -425,7 +425,14 @@ async function start(width: number, height: number,
         if (!manual) io.timing.consume(count);
         limit-=count;
       } while (limit>0 && running && performance.now()-start<budget);
-      if (ticks!==before || inputChanged) render(inputChanged);
+      if (ticks!==before || inputChanged) {
+        // Send the next batch before painting this one. The worker has
+        // its own state, so the displayed snapshot stays valid throughout
+        // the synchronous paint. I/O still observes and drives each tick.
+        if (running && !manual && frame!==undefined && circuit.eventMode && !io.connected && !inputChanged)
+          pending = true;
+        else render(inputChanged);
+      }
       inputChanged=false;
     } catch (error) {
       if (id===simulation) {
@@ -470,6 +477,7 @@ async function start(width: number, height: number,
         const limit = Math.min(due ?? Infinity, -speed || (circuit.eventMode || due !== undefined ? 65535 : 256));
         if (large) {
           if (!stepping) void advanceFrame(limit,budget);
+          if (pending) { pending = false; render(false); }
           frame=requestAnimationFrame(batch);
           return;
         }
@@ -678,6 +686,7 @@ async function start(width: number, height: number,
     hideWarning();
     progress(false);
     simulation++;
+    if (large) pending=false;
     stepping=false;
     inputChanged=false;
     step.disabled=running;
