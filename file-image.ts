@@ -6,7 +6,7 @@ export const chunkSize = 2 * 1024 * 1024;
 export type FileJob = {width: number; height: number; source?: Blob; sparseLimit?: number; entries?: SparseLayout};
 export type FileResult = {kind: "done"; file?: Blob; occupiedCount?: number; entries?: SparseLayout};
 export type FileMessage = FileResult | {kind: "error"; error: Error} |
-  {kind: "load" | "index" | "save"; offset: number; chunk: Uint8Array<ArrayBuffer>};
+  {kind: "load" | "index" | "save"; offset: number; chunk: Uint8Array<ArrayBuffer>; occupiedCount?: number};
 
 // The worker and the single-threaded fallback use the same WAT codec.
 export async function readImage(memory: WebAssembly.Memory, source: Blob, width: number, height: number, signal?: AbortSignal) {

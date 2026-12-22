@@ -564,8 +564,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
               chunk.set(part);
             } else {
               part.set(chunk.subarray(0,part.length));
-              if (kind === "index" && trackSites) {
-                if (!offset) sites = new Set();
+              if (kind === "load" && data.occupiedCount===occupied.length) {
+                // Each LUT chunk covers a whole number of cells. Bound
+                // the fill by the same chunk instead of blocking on 64 MiB.
+                occupied.fill(1,offset/8,(offset+part.length)/8);
+                sites=undefined;
+              } else if (kind === "index" && trackSites) {
+                if (!offset) sites = (data.occupiedCount ?? 0)>siteLimit ? undefined : new Set();
                 indexSites(offset,part.length);
               }
             }

@@ -8,14 +8,14 @@ function send(message: FileMessage, transfer: Transferable[] = []) {
 
 // A worker serves one file. Hand the same buffer back and forth so neither
 // thread can build up a queue of unconsumed copies of a large LUT table.
-async function exchange(kind: "load"|"index"|"save", bytes: Uint8Array) {
+async function exchange(kind: "load"|"index"|"save", bytes: Uint8Array, occupiedCount?: number) {
   let chunk = new Uint8Array(Math.min(bytes.length,chunkSize));
   for (let offset=0; offset<bytes.length; offset+=chunk.length) {
     const part = bytes.subarray(offset,offset+chunk.length);
     if (kind !== "save") chunk.set(part);
     chunk = await new Promise<Uint8Array<ArrayBuffer>>(resolve => {
       self.onmessage = event => resolve(event.data);
-      send({kind,offset,chunk},[chunk.buffer]);
+      send({kind,offset,chunk,occupiedCount},[chunk.buffer]);
     });
     if (kind === "save") part.set(chunk.subarray(0,part.length));
   }
@@ -39,8 +39,8 @@ self.onmessage = async ({data}: MessageEvent<FileJob>) => {
         send({kind:"done",occupiedCount,entries},[entries.buffer]);
         return;
       }
-      await exchange("load",luts);
-      await exchange("index",occupied);
+      await exchange("load",luts,occupiedCount);
+      if (occupiedCount!==cells) await exchange("index",occupied,occupiedCount);
       send({kind:"done",occupiedCount});
     } else {
       if (data.entries) scatterLuts(luts,data.entries);

@@ -147,6 +147,15 @@ if (!isMainThread) {
         assert.equal(b.getLut(2,5),0n);
         assert.deepEqual(b.occupied,board.occupied);
         assert.deepEqual(b.occupiedSites,board.occupiedSites);
+        // A full layout ending in a partial LUT chunk needs no index transfer.
+        const oldChunks=counts.index;
+        a.loadLayout(new Uint8Array(width*height*8+64).fill(255,64));
+        await b.loadFile(await a.file());
+        assert.equal(counts.index,oldChunks);
+        assert.equal(b.occupiedSites,undefined);
+        assert.equal(b.occupiedCount,width*height);
+        assert.equal(b.getLut(width,height),0xffffffffffffffffn);
+        assert.ok(b.occupied.every(v=>v===1));
         replace=await createCircuit(width,height);
         const interrupted=replace;
         try {
@@ -162,10 +171,13 @@ if (!isMainThread) {
     const full=await createCircuit(512,512), imported=await createCircuit(512,512);
     try {
       const cells=512*512;
+      const indexedBefore = counts.index;
       full.loadLayout(new Uint8Array(cells*8+64).fill(1,64));
       assert.equal(full.occupiedCount,cells);
       await imported.loadFile(await full.file());
       assert.equal(imported.occupiedCount,cells);
+      assert.equal(counts.index,indexedBefore);
+      assert.ok(imported.occupied.every(v=>v===1));
       imported.setLut(1,1,0n);
       assert.equal(imported.occupiedCount,undefined);
       assert.equal(imported.occupied[0],0);
