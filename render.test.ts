@@ -7,7 +7,7 @@ import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
 import { createCircuit } from "./circuit.ts";
 import { changePitch, fitPitch, normal, maximum, minimum, pitchFromLog, scaleText, trackMax, trackMin, visibleTrack } from "./zoom.ts";
 import { overviewPixels } from "./paint.ts";
-import { reducedPixels } from "./overview.ts";
+import { fullSizeMap, reducedPixels } from "./overview.ts";
 import { glyph, inputOffsets, outputAt } from "./glyph.ts";
 import { fromLut, update, type Rule } from "./editor.ts";
 import { loadLut, U, L, D, R } from "@neknaj/ncg2dlut-wat";
@@ -308,6 +308,7 @@ const color = (i: number) => bytes.slice(4*i, 4*i + 4).join();
 circuit.setInput("left", 1, true);
 circuit.setInput("right", 3, true);
 circuit.setLut(5, 3, 0xffffffffffffffffn);
+check(circuit.editedCell===14,"edited cell uses the unpadded layout index");
 check(overviewPixels(circuit, pixels) && color(0) === "8,8,8,255" && color(14) === "122,122,122,255", "ghost cells and inactive LUT");
 check(!overviewPixels(circuit, pixels), "unchanged frame");
 circuit.step();
@@ -319,11 +320,14 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
 
 // Compare the reduced map and the uploaded region to a cell-by-cell projection.
 {
+  check(!fullSizeMap(2048,2048,.49,2) && fullSizeMap(2048,2048,.5,2), "subpixel map selection at high DPI");
+  check(!fullSizeMap(2049,2048,2,1), "limit full-board textures");
   const width = 23, height = 16, stride = width + 2;
   const view = {x:3, y:2, cols:17, rows:11}, w = 7, h = 5;
   const source = {width, states:new Uint8Array(stride*(height+2)), occupied:new Uint8Array(width*height),
     initialLow:false, occupiedSites:undefined as Set<number> | undefined,
-    stateRevision:0, layoutRevision:0, changes:undefined as Uint32Array | undefined};
+    stateRevision:0, layoutRevision:0, editedCell:undefined as number | undefined,
+    changes:undefined as Uint32Array | undefined};
   const output = new Uint32Array(w*h), displayed = new Uint32Array(w*h);
   const paint = reducedPixels(source, view, w, h, output);
   const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
@@ -355,9 +359,24 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   source.states.fill(15);
   for (let y=0; y<view.rows; y++) source.states.fill(0,state(cell(0,y)),state(cell(view.cols,y)));
   const a = cell(0,0), b = cell(2,2), end = cell(16,10);
+  function edit(i: number, value: number) {
+    source.occupied[i]=value;
+    source.editedCell=i;
+    source.layoutRevision++;
+    return verify();
+  }
   source.occupied[b] = 1;
   verify();
   check(!verify(), "unchanged reduced map");
+  check(!edit(a,1) && !edit(b,0), "another LUT shares the same pixel");
+  check(edit(a,0)?.cols===1 && edit(b,1)?.rows===1, "single-pixel LUT update");
+  check(!edit(cell(17,0),1), "offscreen LUT change");
+  source.occupied[cell(9,5)]=1;
+  source.layoutRevision++;
+  check(edit(end,1)?.cols===w, "missed edit needs a full projection");
+  edit(end,0);
+  edit(cell(9,5),0);
+  source.editedCell=undefined;
   check(!change([cell(-1,0),0],[cell(17,10),0]), "changes outside the viewport");
   change([a,1],[b,2]);
   check(!change([a,0]), "another active cell keeps the pixel lit");
@@ -386,14 +405,13 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   verify();
   change([end,1]);
   source.occupiedSites.delete(end);
-  source.occupied[end]=0;
-  source.layoutRevision++;
-  verify(); // A live output survives a LUT edit until the next tick.
+  check(!edit(end,0), "a live output survives a LUT edit until the next tick");
   source.initialLow=true;
   source.states.fill(0);
   source.stateRevision++;
   verify(); // Reset can paint from the layout without reading the state.
   source.occupiedSites=undefined;
+  source.editedCell=undefined;
   source.layoutRevision++;
   verify();
   for (let i=0; i<300; i++) change([a,i%2]); // Reuse the per-pass visitation marks.

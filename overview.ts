@@ -4,8 +4,12 @@ import { overviewPixels } from "./paint.ts";
 
 const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
 type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes"> &
-  Partial<Pick<Circuit, "occupiedSites" | "initialLow">>;
+  Partial<Pick<Circuit, "occupiedSites" | "initialLow" | "editedCell">>;
 type Bounds = Omit<Region, "size">;
+
+export function fullSizeMap(width:number, height:number, pitch:number, ratio:number) {
+  return pitch * ratio >= 1 && width * height <= 4194304;
+}
 
 // A pixel is bright if any cell in its footprint is active. The inverse
 // of floor(cell * pixels / cells) starts at ceil(pixel * cells / pixels).
@@ -89,6 +93,21 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     const state = circuit.stateRevision;
     const layout = lastLayout !== circuit.layoutRevision;
     if (!layout && state === lastState) return;
+    if (lastLayout+1 === circuit.layoutRevision && state === lastState && circuit.editedCell !== undefined) {
+      lastLayout = circuit.layoutRevision;
+      const index = circuit.editedCell;
+      const i = index%width-x, j = Math.floor(index/width)-y;
+      if (i < 0 || i >= cols || j < 0 || j >= rows) return;
+      const u = Math.floor(i*w/cols), v = Math.floor(j*h/rows), p = v*w+u;
+      // A cleared cell may share its pixel with another wire or live signal.
+      base[p] = Number(active(circuit.occupied,width,top[v]*width,top[v+1]*width,u));
+      const on = !circuit.initialLow &&
+        active(circuit.states, stride, (top[v]+1)*stride+1, (top[v+1]+1)*stride+1, u);
+      const color = palette[on ? 2 : base[p]];
+      if (output[p] === color) return;
+      output[p] = color;
+      return {x:u,y:v,cols:1,rows:1};
+    }
     const changes = !layout && state === lastState+1 ? circuit.changes : undefined;
     lastState = state;
     lastLayout = circuit.layoutRevision;
@@ -169,17 +188,25 @@ function gpu(canvas: HTMLCanvasElement, circuit: Circuit) {
     return texture;
   });
   if (gl.getError() !== gl.NO_ERROR) return;
-  let revision = -1;
+  let revision = -1, state = -1;
   return {
-    paint() {
+    paint(reveal = false) {
+      if (!reveal && revision === circuit.layoutRevision && state === circuit.stateRevision) return;
       if (revision !== circuit.layoutRevision) {
+        const edit = revision+1 === circuit.layoutRevision ? circuit.editedCell : undefined;
         revision = circuit.layoutRevision;
         gl.activeTexture(gl.TEXTURE1);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RED_INTEGER, gl.UNSIGNED_BYTE, circuit.occupied);
+        if (edit === undefined)
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RED_INTEGER, gl.UNSIGNED_BYTE, circuit.occupied);
+        else gl.texSubImage2D(gl.TEXTURE_2D, 0, edit%width, Math.floor(edit/width), 1, 1,
+          gl.RED_INTEGER, gl.UNSIGNED_BYTE, circuit.occupied, edit);
       }
-      gl.activeTexture(gl.TEXTURE0);
-      // Preserve the padded row stride without copying the state buffer.
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width + 2, height + 2, gl.RED_INTEGER, gl.UNSIGNED_BYTE, circuit.states);
+      if (state !== circuit.stateRevision) {
+        state = circuit.stateRevision;
+        gl.activeTexture(gl.TEXTURE0);
+        // Preserve the padded row stride without copying the state buffer.
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width + 2, height + 2, gl.RED_INTEGER, gl.UNSIGNED_BYTE, circuit.states);
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
     dispose() {
@@ -194,34 +221,13 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
   element.className = "overview";
   element.title = "クリックでこの位置を編集";
   let map = element.appendChild(document.createElement("canvas"));
-  const large = circuit.width * circuit.height > 4194304;
-  if (!large) {
-    map.width = circuit.width;
-    map.height = circuit.height;
-  }
+  let reduced: ReturnType<typeof reducedPixels> | undefined;
+  let reveal = false;
   const segments = element.appendChild(document.createElement("canvas"));
   const ctx = segments.getContext("2d", {alpha: false})!;
   let renderer: ReturnType<typeof gpu>;
   let area: Region;
   let image: ImageData, pixels: Uint32Array, atlas: Uint32Array;
-
-  // Bound both canvas memory and redraws at subpixel zoom. Aggregate occupied
-  // cells and active signals so an isolated wire survives downsampling.
-  function reducedMap({x,y,cols,rows}: Region, pitch: number) {
-    const scale = Math.min(1, pitch * devicePixelRatio, 2048 / Math.max(cols, rows));
-    const w = map.width = Math.ceil(cols * scale);
-    const h = map.height = Math.ceil(rows * scale);
-    const context = map.getContext("2d", {alpha:false})!;
-    const frame = context.createImageData(w,h);
-    const update = reducedPixels(circuit, {x,y,cols,rows}, w, h, new Uint32Array(frame.data.buffer));
-    return {
-      paint() {
-        const dirty = update();
-        if (dirty) context.putImageData(frame,0,0,dirty.x,dirty.y,dirty.cols,dirty.rows);
-      },
-      dispose() {},
-    };
-  }
 
   function softwareMap() {
     const copy = map.cloneNode(false) as HTMLCanvasElement;
@@ -230,8 +236,23 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
     const ctx = map.getContext("2d", {alpha:false})!;
     const image = ctx.createImageData(map.width, map.height);
     const pixels = new Uint32Array(image.data.buffer);
+    let revision = -1, state = -1;
     return {
       paint() {
+        if (revision === circuit.layoutRevision && state === circuit.stateRevision) return;
+        if (revision+1 === circuit.layoutRevision && state === circuit.stateRevision && circuit.editedCell !== undefined) {
+          revision = circuit.layoutRevision;
+          const i = circuit.editedCell, y = Math.floor(i / circuit.width);
+          const signal = circuit.states[i + 2*y + circuit.width + 3];
+          const color = palette[signal ? 2 : circuit.occupied[i]];
+          if (pixels[i] !== color) {
+            pixels[i] = color;
+            ctx.putImageData(image,0,0,i%circuit.width,y,1,1);
+          }
+          return;
+        }
+        revision = circuit.layoutRevision;
+        state = circuit.stateRevision;
         if (overviewPixels(circuit, pixels)) ctx.putImageData(image, 0, 0);
       },
       dispose() {},
@@ -240,9 +261,14 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
 
   function resize(next: Region, pitch: number) {
     const {x, y, cols, rows, size} = next;
-    const canvas = size === 1 ? map : segments;
-    map.hidden = size !== 1;
-    segments.hidden = size === 1;
+    // Keep the WebGL context alive across zoom changes. Both the reduced
+    // projection and the enlarged signal segments use the same 2D canvas.
+    const texture = size === 1 && fullSizeMap(circuit.width,circuit.height,pitch,devicePixelRatio);
+    const canvas = texture ? map : segments;
+    reveal = texture;
+    map.hidden = !texture;
+    segments.hidden = texture;
+    reduced = undefined;
     canvas.style.left = (x + 1) * pitch + "px";
     canvas.style.top = (y + 1) * pitch + "px";
     canvas.style.width = cols * pitch + "px";
@@ -256,13 +282,20 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
         image = ctx.createImageData(segments.width, segments.height);
         pixels = new Uint32Array(image.data.buffer);
       }
-    } else if (large) {
-      renderer = reducedMap(next, pitch);
+    } else if (!texture) {
+      const scale = Math.min(1, pitch * devicePixelRatio, 2048 / Math.max(cols, rows));
+      const w = segments.width = Math.ceil(cols * scale);
+      const h = segments.height = Math.ceil(rows * scale);
+      image = ctx.createImageData(w,h);
+      pixels = new Uint32Array(image.data.buffer);
+      reduced = reducedPixels(circuit, next, w, h, pixels);
     } else if (!renderer) {
+      map.width = circuit.width;
+      map.height = circuit.height;
       renderer = gpu(map, circuit);
       if (!renderer) renderer = softwareMap();
-      else map.addEventListener("webglcontextlost", () => {
-        if (!map.isConnected) return;
+      else map.addEventListener("webglcontextlost", event => {
+        if (event.target !== map || !map.isConnected) return;
         renderer = softwareMap();
         if (!map.hidden) renderer.paint();
       }, {once:true});
@@ -272,8 +305,13 @@ export function overviewLayer(view: HTMLElement, circuit: Circuit) {
   return {
     element, resize,
     paint() {
-      if (area.size === 1) renderer!.paint();
-      else {
+      if (reduced) {
+        const dirty = reduced();
+        if (dirty) ctx.putImageData(image,0,0,dirty.x,dirty.y,dirty.cols,dirty.rows);
+      } else if (area.size === 1) {
+        renderer!.paint(reveal);
+        reveal=false;
+      } else {
         paintSegments(circuit, area, atlas, pixels);
         ctx.putImageData(image, 0, 0);
       }

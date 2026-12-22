@@ -32,6 +32,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   const luts = new DataView(memory.buffer, header, lutSize);
   const bytes = new Uint8Array(memory.buffer, header, lutSize);
   let layoutRevision = 0, stateRevision = 0;
+  let editedCell: number | undefined;
   let changedCells: Uint32Array | undefined;
   const occupied = new Uint8Array(memory.buffer, fileSize + 2 * size, width * height);
   // A sparse layout can be copied or projected without reading every empty
@@ -340,6 +341,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     const count = runtime.indexLuts(header, occupied.byteOffset, occupied.length);
     sites = trackSites && count <= siteLimit ? new Set() : undefined;
     if (count) indexSites(0,occupied.length);
+    editedCell = undefined;
     layoutRevision++;
   }
 
@@ -456,6 +458,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     async loadFile(source: Blob) {
       if (source.size !== fileSize) throw new RangeError("Invalid file size");
       if (await transferFile(source)) {
+        editedCell = undefined;
         layoutRevision++;
       } else {
         await readImage(memory,source,width,height,lifetime.signal);
@@ -496,6 +499,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     },
     // Read the active buffer once per paint. step() swaps its identity.
     get layoutRevision() { return layoutRevision; },
+    // A consumer that missed any edit must rebuild its view in full.
+    get editedCell() { return editedCell; },
     get stateRevision() { materialize(); return stateRevision; },
     // Changes from the immediately preceding state revision, when available.
     get changes(): Readonly<Uint32Array> | undefined { materialize(); return changedCells; },
@@ -556,6 +561,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         if (!active) sites.delete(pos/8);
         else if (sites.add(pos/8).size > siteLimit) sites = undefined;
       }
+      editedCell = pos/8;
       layoutRevision++;
     },
     getState(x: number, y: number) {

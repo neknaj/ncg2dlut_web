@@ -1,6 +1,6 @@
 import { segmentSize } from "./segments.ts";
 import type { Circuit } from "./circuit.ts";
-import { overviewLayer } from "./overview.ts";
+import { fullSizeMap, overviewLayer } from "./overview.ts";
 import { signalLayer } from "./paint.ts";
 import {
   changePitch, detail, fitPitch, maximum, minimum, normal,
@@ -61,8 +61,10 @@ export class Cells extends Map<number, HTMLButtonElement> {
       this.onBounds(left, top, right, bottom, !this.overview ? board : pitch >= 4 ? overview.element : null);
       if (this.overview) {
         const size = segmentSize(pitch, devicePixelRatio);
-        // The one-pixel map is already bounded by the circuit size.
-        overview.resize(size === 1 && width * height <= 4194304 ? {x:0, y:0, cols:width, rows:height, size} :
+        // Only the 1:1 texture needs the full board. Subpixel views
+        // project the visible rectangle to retain isolated signals.
+        const texture = size === 1 && fullSizeMap(width,height,pitch,devicePixelRatio);
+        overview.resize(texture ? {x:0, y:0, cols:width, rows:height, size} :
           {x:left, y:top, cols:right-left, rows:bottom-top, size}, pitch);
         render();
         return;
