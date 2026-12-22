@@ -27,6 +27,8 @@ export class Cells extends Map<number, HTMLButtonElement> {
   mount(board: HTMLElement, circuit: Circuit, render: () => void) {
     const view = board.parentElement!;
     const { width, height } = circuit;
+    view.style.setProperty("--cols", String(width + 2));
+    view.style.setProperty("--rows", String(height + 2));
     const fit = document.querySelector<HTMLButtonElement>("#overview")!;
     const smaller = document.querySelector<HTMLButtonElement>("#zoom-out")!;
     const larger = document.querySelector<HTMLButtonElement>("#zoom-in")!;
@@ -61,7 +63,9 @@ export class Cells extends Map<number, HTMLButtonElement> {
       const key = [left, top, right, bottom, pitch, devicePixelRatio].join();
       if (bounds === key) return;
       bounds = key;
-      this.onBounds(left, top, right, bottom, !this.overview ? board : pitch >= 4 ? overview.element : null, pitch);
+      const pins = this.overview && pitch >= 4;
+      overview.element.classList.toggle("with-ports", pins);
+      this.onBounds(left, top, right, bottom, !this.overview ? board : pins ? overview.element : null, pitch);
       if (this.overview) {
         const size = segmentSize(pitch, devicePixelRatio);
         // Only the 1:1 texture needs the full board. Subpixel views

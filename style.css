@@ -257,10 +257,12 @@ body > #lesson { position: sticky; z-index: 7; top: 0 }
 }
 #cells button:not(.port)[aria-pressed=true] { outline: 2px solid white; outline-offset: -2px }
 /* The index is the inner edge of each port. Keep the whole cell clickable. */
-#cells .port, .overview .port {
+#cells, .overview {
   --unit: clamp(9px,calc(var(--pitch) * .32),80px);
   --accent: #52baff;
   --rim: #4882a4;
+}
+#cells .port, .overview .port {
   display: flex;
   align-items: center;
   width: 100%;
@@ -312,15 +314,20 @@ body > #lesson { position: sticky; z-index: 7; top: 0 }
 .port.driven[aria-pressed=false] i::before { background: var(--accent) }
 .port.driven[aria-pressed=true] i { background: #185235 }
 .port.driven[aria-pressed=true] i::before { background: #b3f9bc }
-#cells.compact .port { --unit: calc(var(--pitch) * .28) }
+#cells.compact { --unit: calc(var(--pitch) * .28) }
 #cells.compact .port.long-index .pin-number { font-size: 8px }
 #cells.compact .pin-face, .overview .pin-face { inset: 1px }
 /* The overview keeps the real boundary buttons over the canvas. */
-.board .overview button.port {
-  position: absolute; left: calc(var(--pin-x) * var(--pitch)); top: calc(var(--pin-y) * var(--pitch));
-  width: var(--pitch); height: var(--pitch); padding: 1px; border-radius: 0;
-  --unit: calc(var(--pitch) * .33);
+.overview.with-ports:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
 }
+.board .overview button.port {
+  position: relative;
+  width: var(--pitch); height: var(--pitch); padding: 1px; border-radius: 0;
+}
+.overview { --unit: calc(var(--pitch) * .33) }
 .overview .port :is(.pin-number,.pin-names) { display: none }
 .overview.tiny .port { justify-content: center }
 .overview.tiny .port.connected-in::before, .overview.tiny .port.connected-out::after {

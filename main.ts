@@ -245,8 +245,6 @@ async function start(width: number, height: number,
   form.querySelector<HTMLInputElement>("#height")!.valueAsNumber = height;
   const board = document.querySelector<HTMLElement>("#cells")!;
   board.replaceChildren();
-  board.style.setProperty("--cols", String(width + 2));
-  board.style.setProperty("--rows", String(height + 2));
   const play = document.querySelector<HTMLButtonElement>("#play")!;
   const step = document.querySelector<HTMLButtonElement>("#step")!;
   const tick = document.querySelector<HTMLOutputElement>("#tick")!;
@@ -324,8 +322,6 @@ async function start(width: number, height: number,
     button.dataset.pin = side[0].toUpperCase()+index;
     button.setAttribute("aria-label", side + " " + index);
     button.style.gridArea = (y + 1) + " / " + (x + 1);
-    button.style.setProperty("--pin-x", String(x));
-    button.style.setProperty("--pin-y", String(y));
     button.onpointerenter=()=>{ hovered=button; portTitle(button,previousPorts[i]); };
     button.onpointerleave=()=>{ if (hovered===button) hovered=undefined; };
     button.onfocus=()=>portTitle(button,previousPorts[i]);
