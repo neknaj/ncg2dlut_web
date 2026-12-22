@@ -58,8 +58,10 @@ export function speedControl(onChange: (value: number) => void) {
     const batch = value < 0;
     input.valueAsNumber = Math.abs(value);
     input.max = String(batch ? -speedValue(low) : 500);
+    input.title = batch ? "1 フレームで進める tick 数の上限。約 8 ms で計算を区切る。" : "実行間隔（ms）。0 で自動実行。";
     unit.value = batch ? "tick/frame" : "ms/tick";
-    slider.setAttribute("aria-valuetext", value ? Math.abs(value) + " " + unit.value : "自動");
+    const label = value ? Math.abs(value) + " " + unit.value : "自動";
+    slider.setAttribute("aria-valuetext", batch ? "上限 " + label : label);
     if (pos === undefined) {
       pos = speedPosition(value);
       left = clamp(left, pos - span + 2, pos - 2);
