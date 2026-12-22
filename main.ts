@@ -569,7 +569,7 @@ async function start(width: number, height: number,
         const budget = auto ? 4 : 8;
         const limit = Math.min(due ?? Infinity, -speed || (circuit.eventMode || due !== undefined ? 65535 : 256));
         if (large) {
-          const ms = auto && circuit.eventMode && !io.connected ? allowance(timestamp,stepping) : budget;
+          const ms = auto && circuit.eventMode ? allowance(timestamp,stepping) : budget;
           if (!stepping) void advanceFrame(limit,ms);
           if (pending) { pending = false; render(false); }
           frame=requestAnimationFrame(batch);
