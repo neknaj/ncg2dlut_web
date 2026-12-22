@@ -77,6 +77,7 @@ export function ps2(view:HTMLElement, device:Ps2, mouse:boolean, period:number,
   }
   return {
     draw, period:()=>period, sample(){},
+    holdsInputs:()=>device.pending()===0,
     silence:release,
     drive(){
       if (!pending) return;

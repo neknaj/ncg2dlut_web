@@ -482,8 +482,8 @@ async function start(width: number, height: number,
   }
 
   // One request at a time. A slow worker never builds a backlog of frames.
-  // Input drivers need the previous tick. Output devices share the
-  // analyzer's probes and receive every sample in the reply.
+  // Active inputs advance one tick at a time. While they hold their
+  // levels, output devices share every sample with the analyzer.
   async function advanceFrame(limit:number,budget:number,manual=false) {
     if (stepping || limit<1) return;
     stepping=true;

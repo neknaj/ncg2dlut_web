@@ -10,6 +10,8 @@ const idFor = (p:Pin)=> p.side[0].toUpperCase()+p.index;
 export type Unit = {
   sample():void;
   samples?(values:Uint8Array,stride:number,pins:Uint16Array):void;
+  // The input driver can be skipped until another browser event arrives.
+  holdsInputs?():boolean;
   draw():void; free():void; drive?():void; limit?():number|undefined; silence?():void; period?():number;
 };
 
@@ -89,8 +91,9 @@ export function monitor(api:Engine, connection:Connection,
       return {
         period:()=>opts.bit,
         drive:rx?()=>set(rx,device.drive()):undefined,
+        holdsInputs:rx?()=>device.rx_idle():undefined,
         sample:()=>device.sample(read(tx!)),
-        samples:rx ? undefined : device.samples.bind(device),
+        samples:device.samples.bind(device),
         draw(){
           const data=device.take();
           if (data.length) append(decoder.decode(data,{stream:true}));

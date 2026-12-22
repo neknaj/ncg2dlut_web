@@ -23,7 +23,7 @@ export const models:Record<string,Model> = {
 
 export type Connection = {
   kind: string; title: string; values: Record<string,string>; key: string;
-  opts: Record<string,number>; pins: (Port|undefined)[];
+  opts: Record<string,number>; pins: (Port|undefined)[]; outputs: (Port|undefined)[];
   drivers: Map<Port,string>; summary: string;
 };
 
@@ -63,7 +63,10 @@ export function connection(kind:string, raw:Record<string,string>, lookup:Map<st
     throw new Error("D0 から順にピンを指定してください");
   }
   const title=model.name+(kind==="vga"?rgb.map(k=>opts[k]).join(""):"");
-  return {kind,title,opts,values,key:parts.join("."),pins,drivers,summary:summary.join("　")};
+  // Pin roles are directional. UART TX and RX can share a physical port.
+  const {drives}=model;
+  const outputs=drives ? pins.filter((_,i)=>!drives.includes(names[i].replace("?",""))) : pins;
+  return {kind,title,opts,values,key:parts.join("."),pins,outputs,drivers,summary:summary.join("　")};
 }
 
 // All readers sample the same circuit state. Only drivers contend for a pin.

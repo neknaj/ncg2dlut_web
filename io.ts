@@ -289,9 +289,9 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     // All devices see the same instant, regardless of their order in the UI.
     get connected() { return active.length > 0; },
     capture(base?:ProbeWindow) {
-      if (active.some(item=>item.unit.drive)) return;
       if (!batch || batch.base!==base) batch=outputBatch(active,base);
-      batch?.history?.clear();
+      if (!batch?.ready()) return;
+      batch.history?.clear();
       return batch;
     },
     prepareTick() {

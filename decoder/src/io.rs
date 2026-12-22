@@ -72,6 +72,11 @@ impl Terminal {
         self.pending.extend(bytes);
         true
     }
+    // Repeated drive() calls now hold RX high and leave the transmitter
+    // unchanged until send(). Finish the initial idle bit and stop bit first.
+    pub fn rx_idle(&self) -> bool {
+        self.remaining == 0 && self.at == 10 && self.pending.is_empty()
+    }
     pub fn drive(&mut self) -> bool {
         if self.remaining == 0 {
             if self.at == 10 {
@@ -553,6 +558,30 @@ mod tests {
             }
             assert_eq!(serial.take(), b"\0hello\xff");
             assert_eq!(serial.errors(), 0);
+        }
+    }
+    #[test]
+    fn rx_idle_requires_the_complete_stop_bit_and_an_empty_queue() {
+        for bit in [1, 2, 3, 8, 31] {
+            let mut serial = Terminal::new(bit);
+            for _ in 0..bit {
+                assert!(!serial.rx_idle());
+                assert!(serial.drive());
+            }
+            assert!(serial.rx_idle());
+            assert!(serial.send(&[0, 255]));
+            for i in 0..bit * 20 {
+                assert!(!serial.rx_idle());
+                let high = serial.drive();
+                assert_eq!(high, i / bit == 9 || i / bit > 10);
+            }
+            for _ in 0..64 {
+                assert!(serial.rx_idle());
+                assert!(serial.drive());
+            }
+            assert!(serial.send(b"A"));
+            assert!(!serial.rx_idle());
+            assert!(!serial.drive());
         }
     }
     #[test]
