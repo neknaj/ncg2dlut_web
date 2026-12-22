@@ -2,7 +2,11 @@ import { paintSegments, segmentAtlas, type Region } from "./segments.ts";
 import type { Circuit } from "./circuit.ts";
 import { overviewPixels } from "./paint.ts";
 
-const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
+// Index by occupancy (bit 0) and activity (bit 1). A cleared cell can
+// still have a HIGH output until the next tick.
+const palette = new Uint32Array(Uint8Array.of(
+  8,8,8,255, 122,122,122,255, 255,160,32,255, 255,160,32,255,
+).buffer);
 type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes"> &
   Partial<Pick<Circuit, "occupiedSites" | "initialLow" | "editedCell">>;
 type Bounds = Omit<Region, "size">;
@@ -18,6 +22,10 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
   const stride = width + 2;
   const left = Uint32Array.from({length:w+1}, (_, i) => x + Math.ceil(i*cols/w));
   const top = Uint32Array.from({length:h+1}, (_, i) => y + Math.ceil(i*rows/h));
+  const single = w === cols && h === rows;
+  const masks = !single && cols <= 4*w
+    ? Uint32Array.from({length:w}, (_, u) => 0xffffffff >>> (32 - 8*(left[u+1]-left[u])))
+    : undefined;
   const base = new Uint8Array(w*h);
   const visited = new Uint8Array(w*h);
   // Prefer a sequential scan for long change lists. At extreme zoom-out
@@ -39,10 +47,32 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     for (let row = start; row < end; row += pitch) {
       let i = row+x;
       const stop = i+cols;
-      for (; i <= stop-4; i += 4) if (data.getUint32(i)) return false;
+      for (; i <= stop-16; i += 16) {
+        if (data.getUint32(i,true) | data.getUint32(i+4,true) |
+            data.getUint32(i+8,true) | data.getUint32(i+12,true)) return false;
+      }
+      for (; i <= stop-4; i += 4) if (data.getUint32(i,true)) return false;
       for (; i < stop; i++) if (data.getUint8(i)) return false;
     }
     return true;
+  }
+
+  // For wider footprints the last word can overlap the preceding one.
+  // Both reads stay within the same pixel, even for a partial word.
+  function wide(data: DataView, start: number, end: number, pitch: number, u: number) {
+    const first = left[u], last = left[u+1]-4;
+    for (let row = start; row < end; row += pitch) {
+      for (let i = row+first; i < row+last; i += 4) if (data.getUint32(i,true)) return true;
+      if (data.getUint32(row+last,true)) return true;
+    }
+    return false;
+  }
+
+  function write(p: number, on: boolean) {
+    const color = palette[base[p] + 2*Number(on)];
+    const delta = output[p] ^ color;
+    output[p] = color;
+    return delta;
   }
 
   function full(input: Readonly<Uint8Array>, layout: boolean) {
@@ -52,15 +82,24 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     let changed = 0;
     for (let v = 0, p = 0; v < h; v++) {
       const start = top[v]*pitch+offset, end = top[v+1]*pitch+offset;
-      const blank = empty(data, start, end, pitch);
-      for (let u = 0; u < w; u++, p++) {
-        const on = !blank && active(input, pitch, start, end, u);
-        if (layout) base[p] = Number(on);
-        else {
-          const color = palette[on ? 2 : base[p]];
-          changed |= output[p] ^ color;
-          output[p] = color;
+      const blank = empty(data,start,end,pitch);
+      if (layout) {
+        for (let u = 0; u < w; u++) base[p++] = Number(!blank && active(input,pitch,start,end,u));
+      } else if (blank) {
+        for (let u = 0; u < w; u++) changed |= write(p++, false);
+      } else if (single) {
+        for (let u = 0; u < w; u++) changed |= write(p++, input[start+x+u] !== 0);
+      } else if (masks) {
+        // Only the state has a padded bottom row. Mask out other pixels
+        // and ghost inputs after reading up to four cells at once.
+        for (let u = 0; u < w; u++) {
+          const mask = masks[u];
+          let bits = 0;
+          for (let i = start+left[u]; i < end && !bits; i += pitch) bits = data.getUint32(i,true) & mask;
+          changed |= write(p++, bits !== 0);
         }
+      } else {
+        for (let u = 0; u < w; u++) changed |= write(p++, wide(data,start,end,pitch,u));
       }
     }
     return changed !== 0;

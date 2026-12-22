@@ -469,6 +469,34 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   source.changes = undefined;
   source.stateRevision++;
   verify();
+
+  // Check the last pixel at the physical right/bottom edge. Set all
+  // ghosts HIGH to expose a read that bleeds into a neighbouring footprint.
+  for (const cols of [1,2,3,4,5,7,8,9,15,16,17,23]) {
+    const rows = 5, x = width-cols, y = height-rows;
+    const region = {x,y,cols,rows};
+    for (let w=1; w<=cols; w++) for (const h of [1,3,rows]) {
+      const pixels = new Uint32Array(w*h);
+      const project = reducedPixels(source,region,w,h,pixels);
+      source.states.fill(15);
+      for (let j=0; j<rows; j++) {
+        const start=(j+y+1)*stride+x+1;
+        source.states.fill(0,start,start+cols);
+      }
+      source.occupied.fill(0);
+      source.layoutRevision++;
+      for (let cell=-1; cell<cols*rows; cell++) {
+        const i=cell%cols, j=Math.floor(cell/cols);
+        const pos=(y+j+1)*stride+x+i+1;
+        if (cell>=0) source.states[pos]=1<<(cell%4);
+        source.stateRevision++;
+        project();
+        const lit=cell<0 ? -1 : Math.floor(j*h/rows)*w+Math.floor(i*w/cols);
+        check(pixels.every((color,p)=>color===palette[p===lit ? 2 : 0]), "pixel extent with HIGH ghost cells");
+        if (cell>=0) source.states[pos]=0;
+      }
+    }
+  }
 }
 
 check(segmentSize(3.99, 1) === 1 && segmentSize(2, 2) === 4, "physical pixel threshold");
