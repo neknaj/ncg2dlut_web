@@ -356,7 +356,7 @@ async function start(width: number, height: number,
       previousPorts[i] = -1;
       target.append(button);
     }
-    if (cells.overview && pitch<20 && visible.length>=96) {
+    if (cells.overview ? pitch<20 && visible.length>=96 : visible.length>=24) {
       lights=portLights(target,pitch,width,height,left,top,right,bottom);
       relight=true;
     }

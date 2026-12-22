@@ -151,7 +151,6 @@ export function describePort(circuit:Circuit, port:Port, aliases:Map<string,stri
   button.setAttribute("aria-description",button.dataset.description);
 }
 
-// At overview scale the board can expose hundreds of changing outputs.
 // Keep the actual buttons for input and accessibility. The four strips
 // cover just the visible edges, with transparent pixels over LOW outputs.
 export function portLights(target: HTMLElement, pitch: number, width: number, height: number,
@@ -160,6 +159,23 @@ export function portLights(target: HTMLElement, pitch: number, width: number, he
   const ratio = devicePixelRatio;
   const rim = Math.max(1,Math.round(ratio));
   const size = Math.round(pitch*ratio);
+  const tiny = pitch < 20;
+  const lamps = new Map<string, number[]>();
+  function lamp(port:Port) {
+    const button=port.button!;
+    if (!button.classList.contains("connected-out")) return;
+    const key=button.classList.contains("connected-in") ? port.side : "center";
+    let box=lamps.get(key);
+    if (!box) {
+      const rect=button.querySelector("b")?.getBoundingClientRect();
+      if (!rect) return;
+      const at=button.getBoundingClientRect();
+      box=[rect.left-at.left,rect.top-at.top,rect.right-at.left,rect.bottom-at.top]
+        .map(n=>Math.round(n*ratio));
+      lamps.set(key,box);
+    }
+    return box;
+  }
   function add(side: Side, start:number, end:number, cross:number) {
     if (start>=end) return;
     const across = side==="up" || side==="down";
@@ -175,7 +191,7 @@ export function portLights(target: HTMLElement, pitch: number, width: number, he
     canvas.style.width=(across ? end-start : 1)*pitch+"px";
     canvas.style.height=(across ? 1 : end-start)*pitch+"px";
     const ctx=canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx || (!tiny && !ctx.roundRect)) return;
     ctx.fillStyle="#ffa500";
     edges.set(side,{ctx,step:span/(end-start),first,across});
     target.append(canvas);
@@ -197,7 +213,22 @@ export function portLights(target: HTMLElement, pitch: number, width: number, he
       const x=across ? start : 0, y=across ? 0 : start;
       const w=across ? length : size, h=across ? size : length;
       if (!high) ctx.clearRect(x,y,w,h);
-      else {
+      else if (!tiny) {
+        ctx.clearRect(x,y,w,h);
+        ctx.strokeStyle="#ffa500";
+        ctx.lineWidth=rim;
+        ctx.beginPath();
+        ctx.roundRect(x+rim/2,y+rim/2,w-rim,h-rim,Math.max(0,3*ratio-rim/2));
+        ctx.stroke();
+        const box=lamp(port);
+        if (box) {
+          const [u,v,r,b]=box;
+          ctx.fillStyle="#ffbe4a";
+          ctx.fillRect(x+u,y+v,r-u,b-v);
+          ctx.fillStyle="#ffa500";
+          ctx.fillRect(x+u+rim,y+v+rim,r-u-rim*2,b-v-rim*2);
+        }
+      } else {
         ctx.fillRect(x,y,w,h);
         // Combined pins put the output in the lower right corner.
         if (port.button!.classList.contains("connected-in")) {

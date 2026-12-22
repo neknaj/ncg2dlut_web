@@ -549,7 +549,7 @@ body:has(dialog:modal) { overflow: hidden }
 }
 #paused-warning strong { color: orange; font-weight: 600 }
 #paused-warning button:not([hidden]) { display: block; margin: 4px auto 0; font-size: 14px; pointer-events: auto }
-#cells { user-select: none }
+#cells { user-select: none; position: relative }
 #cells > button.range { outline: 2px solid #52baff; outline-offset: -2px }
 @media (max-width: 900px) {
   .workspace { height: calc(70vw + 400px); grid-template-rows: auto minmax(0,1fr) 263px }
@@ -564,7 +564,7 @@ body:has(dialog:modal) { overflow: hidden }
 .board { overflow-anchor: none }
 .overview { position: relative; flex: none; margin: auto; cursor: zoom-in }
 .overview canvas { position: absolute; image-rendering: pixelated }
-.overview .port-lights { pointer-events: none; z-index: 1 }
+.port-lights { position: absolute; pointer-events: none; z-index: 1 }
 #cells.compact > button:not(.port) { background-image: none !important }
 .zoom { display: flex; flex: 1 1 100%; min-width: 0; align-items: center; gap: 3px; margin-left: auto; white-space: nowrap }
 .zoom-track {
