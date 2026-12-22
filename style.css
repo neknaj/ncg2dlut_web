@@ -602,10 +602,17 @@ body:has(dialog:modal) { overflow: hidden }
 }
 
 .cell-size { color: #bbb; font-size: 13px }
+#fullscreen:not([hidden]) { display: inline-flex; align-items: center; gap: 4px; min-height: 23px }
+#fullscreen[aria-pressed=false] path:last-child,
+#fullscreen[aria-pressed=true] path:first-child { display: none }
+#fullscreen[aria-pressed=true] { color: #9cdbff; border-color: #477b95 }
+@media (max-width: 650px) { #fullscreen span { display: none } }
 @media (max-width: 530px) {
   .zoom { flex-wrap: wrap }
   .zoom-track { flex-basis: 100% }
-  #zoom:focus-visible::-webkit-slider-runnable-track { background: orange }
-#zoom:focus-visible::-moz-range-track { background: orange }
-.zoom-readout { margin-left: auto }
+  .zoom-readout { margin-left: auto }
+}
+@media (max-width: 360px) {
+  .zoom-readout { width: 92px }
+  #zoom-exponent, #cell-size { width: 66px }
 }

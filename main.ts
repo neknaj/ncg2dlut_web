@@ -43,6 +43,30 @@ function placeExamples() {
 }
 placeExamples();
 narrow.onchange = placeExamples;
+if (document.fullscreenEnabled) {
+  const toggle = document.querySelector<HTMLButtonElement>("#fullscreen")!;
+  const root = document.documentElement;
+  const sync = () => {
+    const active = document.fullscreenElement === root;
+    toggle.setAttribute("aria-pressed", String(active));
+    toggle.title = active ? "全画面表示を終了（Esc）" : "全画面表示";
+  };
+  document.addEventListener("fullscreenchange", sync);
+  sync();
+  toggle.hidden = false;
+  toggle.onclick = async () => {
+    if (toggle.hasAttribute("aria-busy")) return;
+    toggle.setAttribute("aria-busy", "true");
+    try {
+      if (document.fullscreenElement === root) await document.exitFullscreen();
+      else await root.requestFullscreen();
+    } catch {
+      report("全画面表示を切り替えられません。ブラウザーの全画面表示の設定を確認してください。");
+    } finally {
+      toggle.removeAttribute("aria-busy");
+    }
+  };
+}
 exampleButton.onclick = async () => {
   try {
     const {examples}=await import("./examples.ts");

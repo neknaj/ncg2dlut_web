@@ -123,7 +123,7 @@
         <button data-op="flipX">左右反転</button><button data-op="flipY">上下反転</button>
         <button data-op="fill" title="左上のセルで塗りつぶす">塗る</button><button data-op="clear">消去</button>
         <button id="undo" disabled>元に戻す</button>
-        <div class="zoom" role="group" aria-label="表示倍率">
+        <div class="zoom" role="group" aria-label="表示倍率と全画面表示">
           <div class="zoom-track">
             <button id="zoom-out" title="縮小" aria-label="縮小">−</button>
             <input id="zoom" type="range" step="any" aria-label="表示倍率" title="端まで動かすと目盛を延長（Ctrl＋ホイールでも変更可）">
@@ -135,6 +135,13 @@
           </div>
           <label class="cell-size"><input id="cell-size" type="number" step="any" required aria-label="1セルの辺の長さ（CSS px）" title="1セルの辺の長さ（CSS px）"> px/セル</label>
           <button id="overview" title="回路全体を表示">全体</button>
+          <button id="fullscreen" type="button" hidden aria-label="全画面表示" aria-pressed="false" title="全画面表示">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M6 2H2V6 M10 2H14V6 M2 10V14H6 M10 14H14V10"/>
+              <path d="M2 6H6V2 M10 2V6H14 M2 10H6V14 M10 14V10H14"/>
+            </svg>
+            <span>全画面</span>
+          </button>
         </div>
         <output id="notice" role="status"></output>
       </div>
