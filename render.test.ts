@@ -706,6 +706,39 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
     }
   }
 
+  // In each scanline, light one cell per pixel. Then remove the
+  // last pixel's only source and move it to the far corner of its
+  // footprint. Adjacent HIGH ghosts must have no effect either way.
+  for (const w of [3,7,12,23]) {
+    const h=3, region={x:0,y:0,cols:width,rows:height};
+    const sourceOn={...source,occupied:source.occupied.slice().fill(1),
+      occupiedCount:width*height,states:source.states.slice().fill(15)};
+    const pixels=new Uint32Array(w*h);
+    const project=reducedPixels(sourceOn,region,w,h,pixels);
+    const states=sourceOn.states;
+    function verifyLine(off=-1,changed=true) {
+      sourceOn.stateRevision++;
+      check(!!project()===changed, "only repaint changed scanlines");
+      check(pixels.every((v,i)=>v===palette[i===off ? 1 : 2]), "one illuminated cell per pixel");
+    }
+    for (let y=1;y<=height;y++) states.fill(0,y*stride+1,y*stride+width+1);
+    for (let v=0;v<h;v++) for (let u=0;u<w;u++) {
+      const x=Math.ceil(u*width/w)+1,y=Math.ceil(v*height/h)+1;
+      states[y*stride+x]=4;
+    }
+    verifyLine();
+    verifyLine(-1,false);
+    states[(Math.ceil((h-1)*height/h)+1)*stride+Math.ceil((w-1)*width/w)+1]=0;
+    verifyLine(w*h-1);
+    states[height*stride+width]=8;
+    verifyLine();
+    for (let y=1;y<=height;y++) states.fill(0,y*stride+1,y*stride+width+1);
+    sourceOn.stateRevision++;
+    check(!!project() && pixels.every(v=>v===palette[1]),"occupied unlit scanlines");
+    sourceOn.stateRevision++;
+    check(!project(),"unchanged unlit scanlines");
+  }
+
   // Check the last pixel at the physical right/bottom edge. Set all
   // ghosts HIGH to expose a read that bleeds into a neighbouring footprint.
   for (const cols of [1,2,3,4,5,7,8,9,15,16,17,23]) {

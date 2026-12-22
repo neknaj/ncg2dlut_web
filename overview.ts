@@ -77,10 +77,32 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
     return delta;
   }
 
+  // One HIGH cell lights a pixel. Check the first word of each pixel
+  // footprint before scanning the remaining rows and columns.
+  function allLit(data: DataView, start: number) {
+    if (masks) {
+      for (let u=0;u<w;u++) if (!(data.getUint32(start+left[u],true) & masks[u])) return false;
+    } else {
+      for (let u=0;u<w;u++) if (!data.getUint32(start+left[u],true)) return false;
+    }
+    return true;
+  }
+
+  function fill(p: number, color: number) {
+    const end=p+w;
+    for (;p<end;p++) {
+      if (output[p]===color) continue;
+      output.fill(color,p,end);
+      return 1;
+    }
+    return 0;
+  }
+
   function full(input: Readonly<Uint8Array>, layout: boolean) {
     const data = new DataView(input.buffer, input.byteOffset, input.byteLength);
     const pitch = layout ? width : stride;
     const offset = layout ? 0 : stride+1;
+    const filled = !layout && circuit.occupiedCount === circuit.occupied.length;
     const flags = !layout && cols===width ? circuit.activeRows : undefined;
     let changed = 0;
     for (let v = 0, p = 0; v < h; v++) {
@@ -93,10 +115,16 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
       } else blank = empty(data,start,end,pitch);
       if (layout) {
         for (let u = 0; u < w; u++) base[p++] = Number(!blank && active(input,pitch,start,end,u));
+      } else if (blank && filled) {
+        changed |= fill(p,palette[1]);
+        p+=w;
       } else if (blank) {
         for (let u = 0; u < w; u++) changed |= write(p++, false);
       } else if (single) {
         for (let u = 0; u < w; u++) changed |= write(p++, input[start+x+u] !== 0);
+      } else if (allLit(data,start)) {
+        changed |= fill(p,palette[2]);
+        p+=w;
       } else if (masks) {
         // Only the state has a padded bottom row. Read four columns
         // together and mask out other pixels and ghost inputs.
