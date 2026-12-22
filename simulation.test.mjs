@@ -138,7 +138,7 @@ if (!isMainThread) {
       assert.deepEqual(actual.states,expected.states);
       // Sample selected locations on every intermediate tick, including
       // a board which would otherwise require a snapshot after every step.
-      const points=Uint16Array.of(1,1, 2,1, 4,1, width,height, width-1,height);
+      const points=Uint16Array.of(1,1, 2,1, 4,1, width,height, width-1,height, 1,height, width,1, 1,1);
       const held=actual.inputReader("left",1);
       assert.equal(held.probe,undefined);
       assert.deepEqual(actual.cellReaders(2,1,"left").input.probe,{x:1,y:1,mask:2});
@@ -240,6 +240,28 @@ if (!isMainThread) {
   assert.deepEqual([...frame.ends],[1,1,2,2]);
   assert.deepEqual([...frame.changes],[1,0]);
   assert.deepEqual([...frame.snapshot],[4]);
+  // Both adapters must preserve every sample and the caller's ordering.
+  // The final tick comes from the board, so it needs no extra probe read.
+  for (const count of [1,7,8,34,256]) for (const grouped of [false,true]) {
+    let tick=0, calls=0;
+    const points=Uint16Array.from({length:count*2},(_,i)=>1+(i*7)%128);
+    const read=(x,y,t)=>(x+3*y+t)&15;
+    const engine={
+      stepN(n){ tick+=n; },
+      takeChanges(){ return new Uint32Array(); },
+      getState(x,y){ return read(x,y,tick); },
+      getStates:grouped ? coords=>{
+        calls++;
+        return Uint8Array.from({length:count},(_,i)=>read(coords[i*2],coords[i*2+1],tick));
+      } : undefined,
+    };
+    const frame=simulate(engine,{observe:points,inputs:[],limit:9,budget:1000});
+    assert.equal(frame.ticks,9);
+    assert.equal(calls,grouped && count>=8 ? 8 : 0);
+    assert.equal(frame.samples.length,count*8);
+    for (let t=1;t<9;t++) for (let i=0;i<count;i++)
+      assert.equal(frame.samples[(t-1)*count+i],read(points[i*2],points[i*2+1],t));
+  }
   let failed=0;
   globalThis.Worker=class { constructor() { throw new Error("blocked"); } };
   const fallback=await createCircuit(5,1,Rust,()=>failed++);

@@ -2,6 +2,7 @@ export interface Events {
   setInput(side: number, index: number, high: boolean): void;
   stepN(count: number): void;
   getState(x: number, y: number): number;
+  getStates?(points: Uint16Array): Uint8Array;
   snapshot(): Uint8Array;
   takeChanges?(): Uint32Array | undefined;
   free(): void;
@@ -69,7 +70,10 @@ export function simulate(engine: Events, command: Command): Frame {
     if (ticks && points) {
       samples ??= new Uint8Array(stride * (max-1));
       let offset=(ticks-1)*stride;
-      for (let i=0;i<points.length;i+=2)
+      // Avoid one Wasm call per cell on wide traces. For just a few
+      // probes, individual reads avoid allocating a temporary array.
+      if (stride>=8 && engine.getStates) samples.set(engine.getStates(points),offset);
+      else for (let i=0;i<points.length;i+=2)
         samples[offset++]=engine.getState(points[i],points[i+1]);
     }
     engine.stepN(1);
