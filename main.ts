@@ -2,7 +2,7 @@ import { Cells } from "./viewport.ts";
 import { workspace, localBytes, exportProject, projectName, renameProject, saveView } from "./history.ts";
 import { createCircuit, loadEvents, type Circuit, type Side } from "./circuit.ts";
 import { setupWaves } from "./waves.ts";
-import { boundaryPins, describePort, portConnections, type Port } from "./ports.ts";
+import { boundaryPins, describePort, portConnections, portLights, type Port } from "./ports.ts";
 import { setupIO } from "./io.ts";
 import { welcomeScreen } from "./welcome.ts";
 import { runFrame, speedControl, workerBudget } from "./speed.ts";
@@ -276,6 +276,10 @@ async function start(width: number, height: number,
   }
   for (let x=1; x<=width; x++) addPort("down",x);
 
+  function portTitle(button:HTMLButtonElement, flags:number) {
+    button.title=button.dataset.description+"  in:"+((flags>>1)&1)+" out:"+(flags&1);
+  }
+  let hovered: HTMLButtonElement | undefined;
   function mountPort(i: number) {
     const pin = ports[i];
     const {side,index} = pin;
@@ -288,6 +292,9 @@ async function start(width: number, height: number,
     button.style.gridArea = (y + 1) + " / " + (x + 1);
     button.style.setProperty("--pin-x", String(x));
     button.style.setProperty("--pin-y", String(y));
+    button.onpointerenter=()=>{ hovered=button; portTitle(button,previousPorts[i]); };
+    button.onpointerleave=()=>{ if (hovered===button) hovered=undefined; };
+    button.onfocus=()=>portTitle(button,previousPorts[i]);
     button.onclick = () => { if (!io.intercept(button)) pin.toggle(); };
     waves.bindPort(button,pin);
     return button;
@@ -295,7 +302,11 @@ async function start(width: number, height: number,
 
   const previousPorts = new Int8Array(ports.length).fill(-1);
   let visible: number[] = [];
-  cells.onBounds = (left, top, right, bottom, target) => {
+  let lights: ReturnType<typeof portLights> | undefined, relight=false;
+  cells.onBounds = (left, top, right, bottom, target, pitch) => {
+    lights?.remove();
+    relight=!!lights;
+    lights=undefined;
     // Port order is top, alternating left/right, then bottom.
     const next = new Set<number>();
     for (let x = left; target && x < right; x++) {
@@ -308,6 +319,7 @@ async function start(width: number, height: number,
     }
     for (const i of visible) if (!next.has(i)) {
       const button = ports[i].button!;
+      if (hovered===button) hovered=undefined;
       waves.unbindPort(button);
       button.remove();
       ports[i].button = undefined;
@@ -319,6 +331,10 @@ async function start(width: number, height: number,
       if (button.parentElement === target) continue;
       previousPorts[i] = -1;
       target.append(button);
+    }
+    if (cells.overview && pitch<20 && visible.length>=96) {
+      lights=portLights(target,pitch,width,height,left,top,right,bottom);
+      relight=true;
     }
   };
 
@@ -378,6 +394,7 @@ async function start(width: number, height: number,
     const edited = portLayout+1===circuit.layoutRevision ? circuit.editedCell : undefined;
     const pins = edited===undefined ? undefined : boundaryPins(width,height,edited);
     const relabelAll = portLabels!==waves.labelRevision || (!pins && portLayout!==circuit.layoutRevision);
+    const focus=document.activeElement;
     visible.forEach(i => {
       const { button, high, driven } = ports[i];
       if (!button) return;
@@ -385,14 +402,18 @@ async function start(width: number, height: number,
       const flags = (driven ? 4 : 0) + Number(high) * 2 + Number(output);
       const diff = previousPorts[i] ^ flags;
       const relabel = relabelAll || pins?.includes(i);
-      if (!relabel && !diff) return;
-      if (relabel || previousPorts[i] < 0 || (diff & 4) || (!driven && (diff & 2)))
+      if (!relabel && !diff && !relight) return;
+      const fresh=previousPorts[i]<0;
+      if (relabel || fresh || (diff & 4) || (!driven && (diff & 2)))
         describePort(circuit,ports[i],waves.labels,waves.watchedInput(ports[i]));
+      if (fresh || (diff & 2)) button.setAttribute("aria-pressed", String(high));
+      if (!lights?.paint(ports[i],output)) button.classList.toggle("output",output);
+      else if (relight) button.classList.remove("output");
       previousPorts[i] = flags;
-      button.setAttribute("aria-pressed", String(high));
-      button.classList.toggle("output", output);
-      button.title = button.dataset.description + "  in:" + Number(high) + " out:" + Number(output);
+      if (!lights || button===hovered || button===focus || fresh || relabel || (diff&6))
+        portTitle(button, flags);
     });
+    relight=false;
     portLayout = circuit.layoutRevision;
     portLabels = waves.labelRevision;
     cells.draw();

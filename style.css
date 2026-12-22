@@ -562,6 +562,7 @@ body:has(dialog:modal) { overflow: hidden }
 .board { overflow-anchor: none }
 .overview { position: relative; flex: none; margin: auto; cursor: zoom-in }
 .overview canvas { position: absolute; image-rendering: pixelated }
+.overview .port-lights { pointer-events: none; z-index: 1 }
 #cells.compact > button:not(.port) { background-image: none !important }
 .zoom { display: flex; flex: 1 1 100%; min-width: 0; align-items: center; gap: 3px; margin-left: auto; white-space: nowrap }
 .zoom-track {
@@ -593,6 +594,10 @@ body:has(dialog:modal) { overflow: hidden }
 #zoom-in { right: calc(var(--travel) * var(--hidden-right)) }
 .zoom-hint, .workspace:has(#cells[hidden]) .normal-hint { display: none }
 @media (min-width: 1200px) { .workspace:has(#cells[hidden]) .zoom-hint { display: inline } }
+@media (min-width: 1200px) and (max-width: 1679px) {
+  .zoom-hint { font-size: 12px; line-height: 1.1 }
+  .zoom-hint span { display: block }
+}
 
 .cell-size { color: #bbb; font-size: 13px }
 @media (max-width: 530px) {

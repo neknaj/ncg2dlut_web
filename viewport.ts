@@ -15,7 +15,7 @@ export class Cells extends Map<number, HTMLButtonElement> {
   bind(fn: Bind) { this.bindings.push(fn); }
   onRemove = (_button: HTMLButtonElement) => {};
   afterMount = () => {};
-  onBounds = (_left: number, _top: number, _right: number, _bottom: number, _target: HTMLElement | null) => {};
+  onBounds = (_left: number, _top: number, _right: number, _bottom: number, _target: HTMLElement | null, _pitch:number) => {};
   describe = (_button: HTMLButtonElement, _index: number) => {};
   draw = () => {};
   dispose = () => {};
@@ -61,7 +61,7 @@ export class Cells extends Map<number, HTMLButtonElement> {
       const key = [left, top, right, bottom, pitch, devicePixelRatio].join();
       if (bounds === key) return;
       bounds = key;
-      this.onBounds(left, top, right, bottom, !this.overview ? board : pitch >= 4 ? overview.element : null);
+      this.onBounds(left, top, right, bottom, !this.overview ? board : pitch >= 4 ? overview.element : null, pitch);
       if (this.overview) {
         const size = segmentSize(pitch, devicePixelRatio);
         // Only the 1:1 texture needs the full board. Subpixel views

@@ -150,3 +150,62 @@ export function describePort(circuit:Circuit, port:Port, aliases:Map<string,stri
     (driven ? "　"+driven+" が入力を制御中。押すと接続設定の案内を表示。" : "");
   button.setAttribute("aria-description",button.dataset.description);
 }
+
+// At overview scale the board can expose hundreds of changing outputs.
+// Keep the actual buttons for input and accessibility. The four strips
+// cover just the visible edges, with transparent pixels over LOW outputs.
+export function portLights(target: HTMLElement, pitch: number, width: number, height: number,
+    left: number, top: number, right: number, bottom: number) {
+  const edges = new Map<Side, {ctx:CanvasRenderingContext2D; step:number; first:number; across:boolean}>();
+  const ratio = devicePixelRatio;
+  const rim = Math.max(1,Math.round(ratio));
+  const size = Math.round(pitch*ratio);
+  function add(side: Side, start:number, end:number, cross:number) {
+    if (start>=end) return;
+    const across = side==="up" || side==="down";
+    const first = start+1;
+    const canvas = document.createElement("canvas");
+    const span = Math.round((end-start)*pitch*ratio);
+    canvas.className="port-lights";
+    canvas.setAttribute("aria-hidden","true");
+    canvas.width=across ? span : size;
+    canvas.height=across ? size : span;
+    canvas.style.left=(across ? first : cross)*pitch+"px";
+    canvas.style.top=(across ? cross : first)*pitch+"px";
+    canvas.style.width=(across ? end-start : 1)*pitch+"px";
+    canvas.style.height=(across ? 1 : end-start)*pitch+"px";
+    const ctx=canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.fillStyle="#ffa500";
+    edges.set(side,{ctx,step:span/(end-start),first,across});
+    target.append(canvas);
+  }
+  if (!top) add("up",left,right,0);
+  if (bottom===height) add("down",left,right,height+1);
+  if (!left) add("left",top,bottom,0);
+  if (right===width) add("right",top,bottom,width+1);
+  return {
+    remove() {
+      for (const {ctx} of edges.values()) ctx.canvas.remove();
+    },
+    paint(port:Port, high:boolean) {
+      const edge=edges.get(port.side);
+      if (!edge) return false;
+      const {ctx,step,first,across}=edge;
+      const start=Math.round((port.index-first)*step);
+      const length=Math.round((port.index-first+1)*step)-start;
+      const x=across ? start : 0, y=across ? 0 : start;
+      const w=across ? length : size, h=across ? size : length;
+      if (!high) ctx.clearRect(x,y,w,h);
+      else {
+        ctx.fillRect(x,y,w,h);
+        // Combined pins put the output in the lower right corner.
+        if (port.button!.classList.contains("connected-in")) {
+          ctx.clearRect(x+rim,y+rim,w-2*rim,h-2*rim);
+          ctx.fillRect(x+Math.floor(w/2),y+Math.floor(h/2),Math.ceil(w/2),Math.ceil(h/2));
+        }
+      }
+      return true;
+    },
+  };
+}
