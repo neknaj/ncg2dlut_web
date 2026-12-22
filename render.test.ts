@@ -2,7 +2,7 @@ import { paintSegments, segmentAtlas, segmentSize } from "./segments.ts";
 import { connectedSignals, connections, portConnections, type Port } from "./ports.ts";
 import { splitLabels, labelSuffix } from "./analyzer.ts";
 import { moved, readAnalyzer, triggered, sampleLimit, Samples } from "./analyzer.ts";
-import { runFrame, speedPosition, speedValue } from "./speed.ts";
+import { runFrame, speedPosition, speedValue, workerBudget } from "./speed.ts";
 import { FrameRates } from "./rates.ts";
 import { AudioPacer, TickPacer, timebase } from "./timebase.ts";
 import { createCircuit } from "./circuit.ts";
@@ -37,6 +37,18 @@ meter.present(2, 3700);
 const slow = meter.sample(3700)!;
 check(slow.fps === 2 && slow.tps === 2 && slow.perFrame === 1, "fresh sample after reset at 500 ms/tick");
 
+for (const [interval, expected] of [[6,4],[10,5],[12,6],[16,8],[33,8]]) {
+  const budget=workerBudget();
+  check(budget(0,false)===4,"worker starts with the short allowance");
+  let ms=0;
+  for (let n=1;n<=20;n++) ms=budget(n*interval,false);
+  check(ms===expected,"automatic worker allowance respects the display cadence");
+  check(budget(21*interval,true)===Math.max(4,expected-2),"back off after a late frame");
+  check(budget(22*interval,true)===4,"a busy worker returns to the short allowance");
+  for (let n=23;n<=42;n++) ms=budget(n*interval,false);
+  check(ms===expected,"recover after a transient slowdown");
+  check(budget(42*interval+1000,false)===4,"restart after a hidden-tab pause");
+}
 const period = timebase(62.5, "ns");
 for (const limit of [0,1,2,7,32,128,513,65535]) {
   const blocks:number[]=[];

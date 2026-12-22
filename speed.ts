@@ -9,6 +9,20 @@ export function speedPosition(value: number) {
   return Math.sign(value) * Math.log2(Math.abs(value) + 1);
 }
 
+// A worker can compute while the previous board is painted. Increase
+// its allowance gradually up to half the frame interval. Back off when
+// a request is still outstanding at the next animation callback.
+export function workerBudget() {
+  let previous: number | undefined, ms=4;
+  return (timestamp:number, busy:boolean) => {
+    const elapsed=timestamp-(previous ?? timestamp);
+    previous=timestamp;
+    if (elapsed<=0 || elapsed>100) ms=4;
+    else ms=clamp(Math.min(elapsed/2,ms+(busy ? -2 : 0.25)),4,8);
+    return ms;
+  };
+}
+
 // Start each frame with one tick. Estimate the next clock check from
 // the measured cost, without exceeding the requested number of ticks.
 export function runFrame(limit:number, maxBlock:number, budget:number,

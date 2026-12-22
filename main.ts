@@ -5,7 +5,7 @@ import { setupWaves } from "./waves.ts";
 import { boundaryPins, describePort, portConnections, type Port } from "./ports.ts";
 import { setupIO } from "./io.ts";
 import { welcomeScreen } from "./welcome.ts";
-import { runFrame, speedControl } from "./speed.ts";
+import { runFrame, speedControl, workerBudget } from "./speed.ts";
 import { readout } from "./readout.ts";
 import { rateDisplay } from "./rates.ts";
 import { setupEditor, layout } from "./editor.ts";
@@ -471,15 +471,18 @@ async function start(width: number, height: number,
     const speed = io.timing.target() ? 0 : interval;
     io.timing.reset();
     if (speed <= 0) {
-      const batch = () => {
+      const allowance = workerBudget();
+      const batch = (timestamp:number) => {
         // Reserve time for drawing. A large circuit may need the entire
         // simulation budget for a single step, including its wave samples.
         const start = performance.now();
         const due = io.limit();
-        const budget = speed === 0 && due === undefined ? 4 : 8;
+        const auto = speed === 0 && due === undefined;
+        const budget = auto ? 4 : 8;
         const limit = Math.min(due ?? Infinity, -speed || (circuit.eventMode || due !== undefined ? 65535 : 256));
         if (large) {
-          if (!stepping) void advanceFrame(limit,budget);
+          const ms = auto && circuit.eventMode && !io.connected ? allowance(timestamp,stepping) : budget;
+          if (!stepping) void advanceFrame(limit,ms);
           if (pending) { pending = false; render(false); }
           frame=requestAnimationFrame(batch);
           return;
