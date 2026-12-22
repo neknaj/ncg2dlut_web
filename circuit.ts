@@ -15,7 +15,8 @@ type Observer = (() => void) | {
   points: Uint16Array;
   // All earlier ticks are available together. The final tick always
   // comes from the committed board, including after a Worker fallback.
-  samples?(values:Uint8Array): void;
+  // Return true when the observer has consumed all earlier samples.
+  samples?(values:Uint8Array, ticks:number): boolean | void;
   record(values?:Uint8Array, offset?:number, remaining?:number): void;
 };
 
@@ -383,9 +384,10 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     const {changes,ends,snapshot,samples}=frame;
     const padded=frame.padded ? snapshot : undefined;
     if (samples && typeof observer==="object") {
-      observer.samples?.(samples);
-      const stride=observer.points.length/2;
-      for (let t=0;t<frame.ticks-1;t++) observer.record(samples,t*stride,frame.ticks-1-t);
+      if (observer.samples?.(samples,frame.ticks-1)!==true) {
+        const stride=observer.points.length/2;
+        for (let t=0;t<frame.ticks-1;t++) observer.record(samples,t*stride,frame.ticks-1-t);
+      }
     }
     if (ends) {
       if (typeof observer!=="function") throw new Error("Missing transition observer");

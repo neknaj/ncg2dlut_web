@@ -231,6 +231,27 @@ if (!isMainThread) {
         expected.setInput("left",1,!(word&4));
         assert.deepEqual(actual.states,expected.states);
       }
+      // A consumer can process the matrix in one pass. The final tick
+      // still comes from the displayed board and is delivered once.
+      let chunks=0, finals=0;
+      assert.equal(await actual.stepFrame(19,1000,{points,samples(values,count) {
+        assert.equal(count,18);
+        assert.equal(values.length,count*points.length/2);
+        chunks++;
+        for (let t=0;t<count;t++) {
+          expected.step();
+          for (let p=0;p<points.length;p+=2)
+            assert.equal(values[(t*points.length+p)/2],expected.getState(points[p],points[p+1]));
+        }
+        return true;
+      },record(values) {
+        assert.equal(values,undefined);
+        expected.step();
+        finals++;
+      }}),19);
+      assert.equal(chunks,1);
+      assert.equal(finals,1);
+      assert.deepEqual(actual.states,expected.states);
       // A batch observing only held inputs still delivers quiet ticks.
       let quiet=0;
       assert.equal(await actual.stepFrame(9,1000,{points:new Uint16Array(),record(){quiet++;}}),9);

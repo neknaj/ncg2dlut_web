@@ -512,12 +512,22 @@ async function start(width: number, height: number,
         const devices=io.connected;
         if (devices) io.prepareTick();
         const batch=devices && limit>1 && circuit.eventMode ? passiveBatch(waves.capture()) : undefined;
+        const probes = batch?.points ?? (!devices && waves.recording ? waves.probes() : undefined);
         const sample=devices && !batch ? () => {
           io.sampleTick();
           waves.record(++ticks,false);
-        } : batch || waves.recording ? {
-          points: batch?.points ?? waves.probes(),
-          samples: batch ? (values:Uint8Array)=>io.sampleBatch(batch,values) : undefined,
+        } : probes ? {
+          points: probes,
+          samples(values:Uint8Array,count:number) {
+            if (batch) { io.sampleBatch(batch,values); return; }
+            if (count<8) return;
+            const window=waves.capture(probes);
+            if (!window) return;
+            window.append(count,values);
+            ticks+=count;
+            waves.finishCapture(window,ticks);
+            return true;
+          },
           record: (values?:Uint8Array,offset?:number,remaining?:number) => {
             if (batch && !values) io.sampleTick();
             waves.record(++ticks,false,values,offset,remaining);

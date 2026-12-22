@@ -798,7 +798,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     },
     unbindPort: cells.onRemove,
     get recording() { return !frozen && active.size > 0; },
-    capture() {
+    capture(expected?:Uint16Array) {
+      // Keep per-tick replay for a trigger or a different group of
+      // probes selected while the worker was computing this frame.
+      if (expected && (expected!==points || source)) return;
       if (!active.size || frozen || captured!==undefined || active.size>128) return;
       const sites=probes();
       if (buffer?.points!==sites) buffer=new ProbeWindow(sites);
