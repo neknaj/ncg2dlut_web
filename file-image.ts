@@ -11,10 +11,30 @@ export type FileMessage = FileResult | {kind: "error"; error: Error} |
 export async function readImage(memory: WebAssembly.Memory, source: Blob, width: number, height: number, signal?: AbortSignal) {
   const codec = await loadBinary(memory);
   const target = new Uint8Array(memory.buffer, 0, source.size);
-  for (let offset=0; offset<target.length; offset+=chunkSize) {
-    const part = await source.slice(offset,offset+chunkSize).arrayBuffer();
-    signal?.throwIfAborted();
-    target.set(new Uint8Array(part),offset);
+  // The worker owns one file and stops with it. Let the browser supply
+  // consecutive chunks without opening a new file slice for every 2 MiB.
+  if (!signal && typeof source.stream === "function") {
+    const reader = source.stream().getReader();
+    let offset = 0;
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        if (part.value.length > target.length-offset) throw new RangeError("Invalid file size");
+        target.set(part.value,offset);
+        offset += part.value.length;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (offset !== target.length) throw new RangeError("Invalid file size");
+  } else {
+    // On the UI thread, bound each copy and check for cancellation.
+    for (let offset=0; offset<target.length; offset+=chunkSize) {
+      const part = await source.slice(offset,offset+chunkSize).arrayBuffer();
+      signal?.throwIfAborted();
+      target.set(new Uint8Array(part),offset);
+    }
   }
   const shape = codec.validateInPlace(source.size);
   if (shape.width !== width || shape.height !== height) throw new RangeError("Invalid dimensions");

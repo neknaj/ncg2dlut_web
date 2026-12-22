@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {Worker, isMainThread, parentPort, workerData} from "node:worker_threads";
 import {createCircuit} from "./circuit.ts";
-import {chunkSize} from "./file-image.ts";
+import {chunkSize,readImage} from "./file-image.ts";
 
 // Exercise the browser worker module with real structured cloning and
 // transfer lists. Only the event delivery API differs in Node.
@@ -24,6 +24,29 @@ if (!isMainThread) {
     }
     board.setLut(width,height,0xffffffffffffffffn);
     const source=await board.file();
+    // A stream chunk can cross both the 64-byte header and a LUT. Check
+    // the length even with an intact previous image in the target memory.
+    {
+      const memory=new WebAssembly.Memory({initial:Math.ceil(source.size/65536)});
+      const bytes=new Uint8Array(await source.arrayBuffer());
+      const input=(...chunks)=>new ReadableStream({
+        start(controller) {
+          for (const part of chunks) controller.enqueue(part);
+          controller.close();
+        }
+      });
+      const load=async stream=>{
+        try { await readImage(memory,{size:source.size,stream:()=>stream},width,height); }
+        finally { assert.equal(stream.locked,false); }
+      };
+      await load(input(bytes.subarray(0,3),bytes.subarray(3,67),bytes.subarray(67)));
+      assert.deepEqual(new Uint8Array(memory.buffer,0,source.size),bytes);
+      await assert.rejects(load(input(bytes.subarray(0,-1))),/Invalid file size/);
+      await assert.rejects(load(input(bytes,Uint8Array.of(0))),/Invalid file size/);
+      await assert.rejects(load(new ReadableStream({
+        start(controller) { controller.error(new Error("read failed")); }
+      })),/read failed/);
+    }
     const counts={load:0,index:0,save:0};
     let edit=false;
     globalThis.Worker=class extends Worker {
