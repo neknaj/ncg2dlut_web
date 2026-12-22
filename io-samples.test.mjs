@@ -105,6 +105,20 @@ try {
   assert.deepEqual(seen,[[1,2,0,4],[1,0]]);
   const base=new ProbeWindow(plan.points);
   assert.equal(outputBatch(active,base).history,base);
+  // While a Worker computes, the user disconnects SPI and replaces it
+  // with a new decoder. Only the original UART receives the old reply.
+  const allowed=new Set([active[1].unit]);
+  const replacement={device:active[0].device,unit:{samples(){assert.fail("new device replayed old samples");}}};
+  const original=active.shift();
+  active.push(replacement);
+  seen.length=0;
+  plan.sample(Uint8Array.of(15,0),allowed);
+  assert.deepEqual(seen,[[1,0]]);
+  allowed.clear();
+  plan.sample(Uint8Array.of(0),allowed);
+  assert.equal(seen.length,1);
+  active.pop();
+  active.unshift(original);
   active[1].unit.drive=()=>{};
   assert.equal(outputBatch(active),undefined);
   delete active[1].unit.drive;

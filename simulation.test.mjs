@@ -205,7 +205,14 @@ if (!isMainThread) {
       for (const word of [15,0,3,12]) {
         drive(word);
         let intermediate=0, final=0;
-        const running=actual.stepFrame(16,1000,{points,record(values,offset,remaining=0) {
+        let earlier;
+        const running=actual.stepFrame(16,1000,{points,samples(values) {
+          assert.equal(earlier,undefined);
+          assert.equal(intermediate,0);
+          assert.equal(values.length,15*points.length/2);
+          earlier=values;
+        },record(values,offset,remaining=0) {
+          if (values) assert.equal(values,earlier);
           assert.equal(remaining,15-intermediate);
           expected.step();
           if (values) intermediate++;
@@ -388,7 +395,8 @@ if (!isMainThread) {
   fallback.setLut(1,1,0x2222222200000000n);
   fallback.setInput("left",1,true);
   let fallbackSamples=0;
-  assert.equal(await fallback.stepFrame(4,4,{points:Uint16Array.of(1,1),record(values) {
+  assert.equal(await fallback.stepFrame(4,4,{points:Uint16Array.of(1,1),
+    samples(){assert.fail("a one-tick fallback has no preceding samples");},record(values) {
     fallbackSamples++;
     assert.equal(values,undefined);
     assert.equal(fallback.getState(1,1),2);

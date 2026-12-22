@@ -12,6 +12,9 @@ export type SignalReader = (() => number) & {probe?: {x:number; y:number; mask:n
 // instead read only its selected cells until the final board is ready.
 type Observer = (() => void) | {
   points: Uint16Array;
+  // All earlier ticks are available together. The final tick always
+  // comes from the committed board, including after a Worker fallback.
+  samples?(values:Uint8Array): void;
   record(values?:Uint8Array, offset?:number, remaining?:number): void;
 };
 
@@ -372,6 +375,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     const {changes,ends,snapshot,samples}=frame;
     const padded=frame.padded ? snapshot : undefined;
     if (samples && typeof observer==="object") {
+      observer.samples?.(samples);
       const stride=observer.points.length/2;
       for (let t=0;t<frame.ticks-1;t++) observer.record(samples,t*stride,frame.ticks-1-t);
     }

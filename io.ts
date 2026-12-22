@@ -300,6 +300,9 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
         prepared.add(unit);
       }
     },
+    sampleBatch(batch:NonNullable<ReturnType<typeof outputBatch>>, values:Uint8Array) {
+      batch.sample(values,prepared);
+    },
     sampleTick() {
       for (const {unit} of active) if (prepared.has(unit)) unit.sample();
       prepared.clear();

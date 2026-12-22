@@ -35,11 +35,20 @@ export function outputBatch(active:readonly Monitor[], base?:ProbeWindow) {
   const sites=base && points.length===base.points.length ? base.points : Uint16Array.from(points);
   const history=base && (sites===base.points ? base : new ProbeWindow(sites));
   const stride=sites.length/2;
+  // A pending Worker reply must keep the original pin order even if a
+  // device is removed or replaced while the message is in flight.
+  const channels=active.slice();
+  function sample(values:Uint8Array, prepared?:ReadonlySet<Unit>) {
+    for (let i=0;i<channels.length;i++) {
+      const unit=channels[i].unit;
+      if (!prepared || prepared.has(unit)) unit.samples!(values,stride,buses[i]);
+    }
+  }
   return {
-    base,history,points:sites,
+    base,history,points:sites,sample,
     append(count:number,values:Uint8Array) {
       // A reset or a clock change can replace the decoder on a connected device.
-      for (let i=0;i<buses.length;i++) active[i].unit.samples!(values,stride,buses[i]);
+      sample(values);
       history?.append(count,values);
     }
   };

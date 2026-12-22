@@ -477,8 +477,13 @@ async function start(width: number, height: number,
       waves.record(++ticks, false);
     }
   }
+  function passiveBatch(capture: ReturnType<typeof waves.capture>) {
+    return !waves.recording || capture ? io.capture(capture) : undefined;
+  }
+
   // One request at a time. A slow worker never builds a backlog of frames.
-  // An attached device can drive the next tick from the preceding output.
+  // Input drivers need the previous tick. Output devices share the
+  // analyzer's probes and receive every sample in the reply.
   async function advanceFrame(limit:number,budget:number,manual=false) {
     if (stepping || limit<1) return;
     stepping=true;
@@ -489,15 +494,19 @@ async function start(width: number, height: number,
       do {
         const devices=io.connected;
         if (devices) io.prepareTick();
-        const sample=devices ? () => {
+        const batch=devices && limit>1 && circuit.eventMode ? passiveBatch(waves.capture()) : undefined;
+        const sample=devices && !batch ? () => {
           io.sampleTick();
           waves.record(++ticks,false);
-        } : waves.recording ? {
-          points: waves.probes(),
-          record: (values?:Uint8Array,offset?:number,remaining?:number) =>
-            waves.record(++ticks,false,values,offset,remaining),
+        } : batch || waves.recording ? {
+          points: batch?.points ?? waves.probes(),
+          samples: batch ? (values:Uint8Array)=>io.sampleBatch(batch,values) : undefined,
+          record: (values?:Uint8Array,offset?:number,remaining?:number) => {
+            if (batch && !values) io.sampleTick();
+            waves.record(++ticks,false,values,offset,remaining);
+          },
         } : undefined;
-        const count=await circuit.stepFrame(devices ? 1 : Math.min(limit,waves.batchLimit), budget, sample);
+        const count=await circuit.stepFrame(devices && !batch ? 1 : Math.min(limit,waves.batchLimit), budget, sample);
         if (id!==simulation) return;
         if (!count) break;
         if (!sample) {
@@ -571,7 +580,7 @@ async function start(width: number, height: number,
         const direct = circuit.eventMode && !io.connected && !waves.recording;
         const batching = !direct && circuit.canSample && maxBlock>1 && limit>1;
         const capture = batching ? waves.capture() : undefined;
-        const devices = batching && io.connected && (!waves.recording || capture) ? io.capture(capture) : undefined;
+        const devices = batching && io.connected ? passiveBatch(capture) : undefined;
         const samples = io.connected ? devices : capture;
         const advance = samples ? (n:number)=>samples.append(n,circuit.stepSamples(n,samples.points))
           : direct ? circuit.stepN : observe;
