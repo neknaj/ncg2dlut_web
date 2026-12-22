@@ -13,7 +13,15 @@ export interface Events {
   repeatsAfterTwo?(): boolean;
   free(): void;
 }
-export type EventFactory = new (w: number, h: number, luts: BigUint64Array) => Events;
+export type EventFactory = {
+  new(w: number,h: number,luts: BigUint64Array): Events;
+  fromSparse?(w:number,h:number,entries:SparseLayout): Events;
+  beginLuts?(w:number,h:number):{
+    append(cells:BigUint64Array):void;
+    finish():Events;
+    free():void;
+  };
+};
 
 async function loadEngine(dir:string, base:string): Promise<EventFactory> {
   const url = new URL("./"+dir+"/events.js", base);

@@ -1,6 +1,6 @@
 import {loadEvents, simulate, type Command, type Events, type Reply} from "./event-frame.ts";
 import {chunkSize} from "./file-image.ts";
-import {scatterLuts, type SparseLayout} from "./layout-transfer.ts";
+import {scatterLuts} from "./layout-transfer.ts";
 
 let engine: Events;
 
@@ -8,34 +8,46 @@ function send(data: Reply, transfer: Transferable[] = []) {
   self.postMessage(data,{transfer});
 }
 
-// Copy LUTs once, using a single transferable scratch buffer. The Wasm
-// memory containing the editable circuit remains on the main thread.
-async function receive(size:number, entries?:SparseLayout) {
-  const luts = new BigUint64Array(size);
-  const bytes = new Uint8Array(luts.buffer);
+async function initialize({width,height,base,entries}: NonNullable<Command["init"]>) {
+  const Factory=await loadEvents(true,base);
+  const size=width*height;
   if (entries) {
-    scatterLuts(bytes,entries);
-    return luts;
+    if (Factory.fromSparse) return Factory.fromSparse(width,height,entries);
+    const luts=new BigUint64Array(size);
+    scatterLuts(new Uint8Array(luts.buffer),entries);
+    return new Factory(width,height,luts);
   }
-  let chunk = new Uint8Array(Math.min(chunkSize,bytes.length));
-  for (let offset=0;offset<bytes.length;offset+=chunk.length) {
-    chunk = await new Promise<Uint8Array<ArrayBuffer>>(resolve=>{
-      self.onmessage = event=>resolve(event.data);
-      send({offset,chunk},[chunk.buffer]);
-    });
-    bytes.set(chunk.subarray(0,bytes.length-offset),offset);
+
+  // Stream directly into the Rust allocation. Older modules that only
+  // implement the constructor still need a complete JS array.
+  const input=Factory.beginLuts?.(width,height);
+  const flat=input ? undefined : new BigUint64Array(size);
+  const bytes=size*8;
+  let chunk=new Uint8Array(Math.min(chunkSize,bytes));
+  try {
+    for (let offset=0;offset<bytes;offset+=chunk.length) {
+      chunk=await new Promise<Uint8Array<ArrayBuffer>>(resolve=>{
+        self.onmessage=event=>resolve(event.data);
+        send({offset,chunk},[chunk.buffer]);
+      });
+      // Only the prefix of the last reused buffer contains fresh LUTs.
+      const length=Math.min(chunk.length,bytes-offset)/8;
+      const cells=new BigUint64Array(chunk.buffer,chunk.byteOffset,length);
+      if (input) input.append(cells);
+      else flat!.set(cells,offset/8);
+    }
+  } catch(error) {
+    input?.free();
+    throw error;
+  } finally {
+    self.onmessage=run;
   }
-  self.onmessage = run;
-  return luts;
+  return input ? input.finish() : new Factory(width,height,flat!);
 }
 
 async function run({data}:MessageEvent<Command>) {
   try {
-    if (data.init) {
-      const {width,height,base} = data.init;
-      const Factory = await loadEvents(true,base);
-      engine = new Factory(width,height,await receive(width*height,data.init.entries));
-    }
+    if (data.init) engine=await initialize(data.init);
     const frame=simulate(engine,data);
     const transfer: Transferable[]=[frame.changes.buffer];
     if (frame.ends) transfer.push(frame.ends.buffer);

@@ -3,6 +3,7 @@ import {readFile} from "node:fs/promises";
 import {Worker, isMainThread, parentPort, workerData} from "node:worker_threads";
 import {createCircuit} from "./circuit.ts";
 import {loadEvents, simulate} from "./event-frame.ts";
+import {chunkSize} from "./file-image.ts";
 import {createTools} from "./selection.ts";
 import {transformSession} from "./selection-task.ts";
 
@@ -294,6 +295,45 @@ if (!isMainThread) {
     } finally {
       actual.dispose();
       expected.dispose();
+    }
+  }
+
+  // The final chunk reuses the preceding buffer. Its unused tail must
+  // not be appended as extra LUTs, and a chunk can split a row.
+  {
+    const w=1025,h=513, block=chunkSize/8;
+    const luts=new BigUint64Array(w*h);
+    for (const base of [0,block,2*block,w*h-2]) {
+      if (base) luts[base-1]=0x7777777777777777n;
+      luts[base]=0xffffffffffffffffn;
+      luts[base+1]=0xaaaaaaaab0000000n;
+    }
+    const actual=await createCircuit(w,h,Rust), wat=await createCircuit(w,h);
+    const Base=globalThis.Worker;
+    let chunks=0;
+    globalThis.Worker=class extends Base {
+      postMessage(data,...args) {
+        if (data instanceof Uint8Array) chunks++;
+        return super.postMessage(data,...args);
+      }
+    };
+    try {
+      for (const b of [actual,wat]) {
+        loadTables(b,luts);
+        b.reset();
+        b.setInput("right",h,true);
+      }
+      for (const n of [1,1,5]) {
+        assert.equal(await actual.stepFrame(n,1000),n);
+        wat.stepN(n);
+        assert.deepEqual(actual.states,wat.states);
+      }
+      assert.equal(chunks,Math.ceil(luts.length/block));
+      assert.equal(actual.eventMode,true);
+    } finally {
+      globalThis.Worker=Base;
+      actual.dispose();
+      wat.dispose();
     }
   }
 
