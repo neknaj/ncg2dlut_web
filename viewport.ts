@@ -39,7 +39,7 @@ export class Cells extends Map<number, HTMLButtonElement> {
     cellSize.max = String(maximum);
     slider.min = String(trackMin);
     slider.max = String(trackMax);
-    let requested = normal, pitch = normal, fitting = false;
+    let requested = normal, pitch = normal, fitting = true;
     const overview = overviewLayer(view, circuit);
     const layer = signalLayer(board, circuit);
     this.describe = layer.describe;
@@ -100,16 +100,20 @@ export class Cells extends Map<number, HTMLButtonElement> {
     };
 
     const fitSize = () => fitPitch(view.offsetWidth, view.offsetHeight, width + 2, height + 2);
-    const adjust = (size: number, mode: "fit" | "center" | "pointer" = "center",
-        event?: Pick<MouseEvent, "clientX" | "clientY">) => {
-      if (!size) return;
-      const preview = overview.element;
+    const anchorAt = (event?: Pick<MouseEvent, "clientX" | "clientY">) => {
       const rect = view.getBoundingClientRect();
-      const prev = (this.overview ? preview : board).getBoundingClientRect();
+      const prev = (this.overview ? overview.element : board).getBoundingClientRect();
       const px = event?.clientX ?? rect.left + view.clientWidth / 2;
       const py = event?.clientY ?? rect.top + view.clientHeight / 2;
       const x = !event && prev.width <= view.clientWidth ? (width + 2) / 2 : Math.max(0, Math.min(width + 2, (px - prev.left) / pitch));
       const y = !event && prev.height <= view.clientHeight ? (height + 2) / 2 : Math.max(0, Math.min(height + 2, (py - prev.top) / pitch));
+      return {x, y, dx:px-rect.left, dy:py-rect.top};
+    };
+    const adjust = (size: number, mode: "fit" | "origin" | "center" | "pointer" = "center",
+        event?: Pick<MouseEvent, "clientX" | "clientY">) => {
+      if (!size) return;
+      const preview = overview.element;
+      const anchor = mode === "pointer" || mode === "center" ? anchorAt(event) : undefined;
       fitting = mode === "fit";
       this.overview = size < detail;
       if (this.overview && board.classList.contains("picking")) {
@@ -148,11 +152,13 @@ export class Cells extends Map<number, HTMLButtonElement> {
       slider.setAttribute("aria-valuetext", percent + " " + cellSize.value + " px/セル");
       smaller.disabled = requested <= minimum * (1 + 1e-10);
       larger.disabled = pitch >= maximum - .001;
-      if (fitting) {
+      if (!anchor) {
         // When the whole board fits, the scroll range collapses to zero.
         if (!this.overview || requested === minimum) view.scrollTo(0, 0);
-      } else view.scrollTo(x * pitch - (mode === "pointer" ? px - rect.left : view.clientWidth / 2),
-                         y * pitch - (mode === "pointer" ? py - rect.top : view.clientHeight / 2));
+      } else {
+        view.scrollTo(anchor.x * pitch - (mode === "pointer" ? anchor.dx : view.clientWidth / 2),
+                      anchor.y * pitch - (mode === "pointer" ? anchor.dy : view.clientHeight / 2));
+      }
       bounds = "";
       refresh();
     };
@@ -165,6 +171,9 @@ export class Cells extends Map<number, HTMLButtonElement> {
       if (!size) return;
       if (fitting) {
         guided &&= document.body.classList.contains("learning");
+        // Keep small circuits editable at the normal pitch on first open.
+        if (!bounds && !guided && width * height <= 4096 && size < detail)
+          return adjust(normal, "origin");
         const target = guided ? Math.max(detail, size) : size;
         // The first ResizeObserver notification often repeats the initial fit.
         if (!bounds || requested !== target) return adjust(target, "fit");
@@ -233,19 +242,12 @@ export class Cells extends Map<number, HTMLButtonElement> {
       view.removeEventListener("wheel", wheel);
       overview.dispose();
     };
-    const large = width * height > 4096;
-    fitting = large || guided || fitSize() >= detail;
-    if (large && !guided) {
-      // Measure the fitted viewport in the first ResizeObserver callback.
-      // Laying out the full grid here would also flush all the new traces.
+    // The tutorial needs buttons immediately. For normal opens the first
+    // resize notification already has the post-layout viewport dimensions.
+    if (guided) resize();
+    else {
       board.hidden = true;
       overview.element.hidden = true;
-      return;
     }
-    if (!fitting) {
-      view.scrollTo(0, 0);
-      adjust(normal);
-    }
-    resize();
   }
 }
