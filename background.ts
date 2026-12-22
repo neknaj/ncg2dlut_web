@@ -9,7 +9,7 @@ export function eventSession(width:number,height:number,luts:Uint8Array) {
   let rejectPending:((reason:Error)=>void) | undefined;
   return {
     setInput(side:number,index:number,high:boolean) { inputs.push([side,index,high]); },
-    run(limit:number,budget:number,observe:boolean) {
+    run(limit:number,budget:number,observe:Command["observe"]) {
       return new Promise<Frame>((resolve,reject)=>{
         rejectPending=reject;
         worker.onerror=e=>{e.preventDefault(); reject(new Error(e.message));};

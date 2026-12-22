@@ -18,7 +18,9 @@ export async function loadEvents(large = false, base = location.href): Promise<E
 export type Command = {
   limit: number;
   budget: number;
-  observe: boolean;
+  // true replays every cell transition. Paired (x,y) coordinates sample
+  // just the analyzer's sources while coalescing the board updates.
+  observe: boolean | Uint16Array;
   inputs: [number, number, boolean][];
   init?: {width: number; height: number; base: string};
 };
@@ -30,6 +32,8 @@ export type Frame = {
   ends?: Uint32Array;
   // A dense last tick replaces the entire interior.
   snapshot?: Uint8Array;
+  // Tick-major states for the observed cells before the final tick.
+  samples?: Uint8Array;
 };
 
 export type Reply = Frame | {error: string} | {offset: number; chunk: Uint8Array<ArrayBuffer>};
@@ -38,8 +42,12 @@ export type Reply = Frame | {error: string} | {offset: number; chunk: Uint8Array
 // thread; a frame may end early but can never end in the middle of a tick.
 export function simulate(engine: Events, command: Command): Frame {
   for (const [side,index,high] of command.inputs) engine.setInput(side,index,high);
-  const max = command.observe ? Math.min(command.limit,2048) : command.limit;
-  const ends = command.observe ? new Uint32Array(max) : undefined;
+  const points = command.observe instanceof Uint16Array ? command.observe : undefined;
+  const stride = points ? points.length / 2 : 0;
+  const window = stride ? Math.max(1,Math.floor(65536/stride)) : 2048;
+  const max = command.observe ? Math.min(command.limit,2048,window) : command.limit;
+  const ends = command.observe === true ? new Uint32Array(max) : undefined;
+  let samples: Uint8Array | undefined;
   const parts: Uint32Array[] = [];
   let snapshot: Uint8Array | undefined;
   let ticks=0, n=0;
@@ -50,6 +58,14 @@ export function simulate(engine: Events, command: Command): Frame {
   }
   const start=performance.now();
   do {
+    // The last tick is available in the board update. Capture an earlier
+    // tick only once we know another one will run.
+    if (ticks && points) {
+      samples ??= new Uint8Array(stride * (max-1));
+      let offset=(ticks-1)*stride;
+      for (let i=0;i<points.length;i+=2)
+        samples[offset++]=engine.getState(points[i],points[i+1]);
+    }
     engine.stepN(1);
     if (ends) {
       collect();
@@ -63,5 +79,6 @@ export function simulate(engine: Events, command: Command): Frame {
     let offset=0;
     for (const part of parts) { changes.set(part,offset); offset+=part.length; }
   }
-  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot};
+  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot,
+    samples:samples?.subarray(0,(ticks-1)*stride)};
 }

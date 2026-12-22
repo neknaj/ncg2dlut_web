@@ -112,6 +112,40 @@ if (!isMainThread) {
       expected.stepN(n);
       assert.equal(n,11);
       assert.deepEqual(actual.states,expected.states);
+      // Sample selected locations on every intermediate tick, including
+      // a board which would otherwise require a snapshot after every step.
+      const points=Uint16Array.of(1,1, 2,1, 4,1, width,height, width-1,height);
+      const held=actual.inputReader("left",1);
+      assert.equal(held.probe,undefined);
+      assert.deepEqual(actual.cellReaders(2,1,"left").input.probe,{x:1,y:1,mask:2});
+      assert.deepEqual(actual.outputReader("down",width).probe,{x:width,y:height,mask:4});
+      for (const word of [15,0,3,12]) {
+        drive(word);
+        let intermediate=0, final=0;
+        const running=actual.stepFrame(16,1000,{points,record(values,offset) {
+          expected.step();
+          if (values) intermediate++;
+          else final++;
+          assert.equal(held(),(word>>2)&1);
+          for (let i=0;i<points.length;i+=2) {
+            const x=points[i], y=points[i+1];
+            const value=values ? values[offset+i/2] : actual.getState(x,y);
+            assert.equal(value,expected.getState(x,y));
+          }
+        }});
+        actual.setInput("left",1,!(word&4));
+        assert.equal(await running,16);
+        assert.equal(intermediate,15);
+        assert.equal(final,1);
+        expected.setInput("left",1,!(word&4));
+        assert.deepEqual(actual.states,expected.states);
+      }
+      // A batch observing only held inputs still delivers quiet ticks.
+      let quiet=0;
+      assert.equal(await actual.stepFrame(9,1000,{points:new Uint16Array(),record(){quiet++;}}),9);
+      expected.stepN(9);
+      assert.equal(quiet,9);
+      assert.deepEqual(actual.states,expected.states);
       const area={x:1,y:1,w:3,h:2};
       assert.equal(actual.replaceRect(area,actual.captureRect(area)),false);
       assert.equal(actual.eventMode,true,"unchanged selection keeps its event engine");
@@ -138,6 +172,13 @@ if (!isMainThread) {
       actual.selectWat();
       assert.equal(await canceled,0);
       assert.equal(actual.eventMode,false);
+      actual.reset();
+      actual.selectEvents(Rust);
+      let observations=0;
+      const canceledProbes=actual.stepFrame(16,1000,{points,record(){observations++;}});
+      actual.reset();
+      assert.equal(await canceledProbes,0);
+      assert.equal(observations,0);
     } finally {
       actual.dispose();
       expected.dispose();
@@ -180,7 +221,13 @@ if (!isMainThread) {
   const fallback=await createCircuit(5,1,Rust,()=>failed++);
   fallback.setLut(1,1,0x2222222200000000n);
   fallback.setInput("left",1,true);
-  assert.equal(await fallback.stepFrame(4,4),1);
+  let fallbackSamples=0;
+  assert.equal(await fallback.stepFrame(4,4,{points:Uint16Array.of(1,1),record(values) {
+    fallbackSamples++;
+    assert.equal(values,undefined);
+    assert.equal(fallback.getState(1,1),2);
+  }}),1);
+  assert.equal(fallbackSamples,1);
   assert.equal(failed,1);
   assert.equal(fallback.eventMode,false);
   assert.equal(fallback.getState(1,1),2);

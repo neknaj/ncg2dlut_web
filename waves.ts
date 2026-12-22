@@ -1,4 +1,4 @@
-import type { Circuit } from "./circuit.ts";
+import type { Circuit, SignalReader } from "./circuit.ts";
 import { inputColor, outputColor } from "./signals.ts";
 import { canvasReadout, readout } from "./readout.ts";
 import { setupDecoder } from "./decode.ts";
@@ -6,7 +6,7 @@ import { automatic, cellIndex, defaultCount, ioPageSize, labelSuffix, moved, rea
 import { connectedSignals, type Port } from "./ports.ts";
 
 const names = { up: "上", right: "右", down: "下", left: "左" };
-type Signal = { id: string; label: string; input: boolean; read(): number };
+type Signal = { id: string; label: string; input: boolean; read: SignalReader };
 const height = 32, axisHeight = 18;
 const groupSize = 4, minColumnWidth = 440;
 
@@ -47,8 +47,29 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   let shownIO: Signal[] = [];
   follow.checked = config.follow;
   type Trace = { signal: Signal; row: HTMLElement; samples: Samples; canvas: HTMLCanvasElement; show: (value: string) => void;
-    drawn?: number; gridKey?: string; previous?: number };
+    drawn?: number; gridKey?: string; previous?: number; slot?: number };
   const active = new Map<string, Trace>();
+  let points: Uint16Array | undefined;
+  // Each source cell supplies all four directions. Boundary inputs are
+  // held for the whole batch and can be read directly from the circuit.
+  function probes() {
+    if (points) return points;
+    const slots = new Map<number, number>();
+    const coords: number[] = [];
+    for (const trace of active.values()) {
+      const probe=trace.signal.read.probe;
+      if (!probe) continue;
+      const {x,y}=probe, key=(y-1)*circuit.width+x-1;
+      let slot=slots.get(key);
+      if (slot===undefined) {
+        slot=slots.size;
+        slots.set(key,slot);
+        coords.push(x,y);
+      }
+      trace.slot=slot;
+    }
+    return points=Uint16Array.from(coords);
+  }
   const decoder = setupDecoder(decoding, changed);
   const pinned = new Set<string>();
   let followed = new Set<string>();
@@ -241,6 +262,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       trace.row.remove();
     }
     active.delete(label);
+    points=undefined;
   }
 
   function expand(open: boolean) {
@@ -304,6 +326,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     const samples = new Samples();
     if (lastTick >= 0) samples.record(signal.read());
     active.set(signal.label, { signal, row, canvas, show, samples });
+    points=undefined;
     return row;
   }
 
@@ -746,7 +769,7 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   }
   document.querySelector<HTMLButtonElement>("#clear-wave")!.onclick = clear;
   return {
-    clear, redraw,
+    clear, redraw, probes,
     bindPort(button: HTMLButtonElement, port: Port) {
       bind(button, () => portSignals(port));
     },
@@ -802,22 +825,34 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
       visibility.disconnect();
       menu.hidePopover();
     },
-    record(tick: number, paint = true) {
+    record(tick: number, paint = true, values?:Uint8Array, offset=0) {
       if (frozen) {
         if (paint) redraw();
         return;
       }
       const waiting = captured===undefined;
       for (const trace of active.values()) {
-        const next = trace.signal.read();
+        const {read}=trace.signal;
+        // A newly selected source first becomes observable at the end
+        // of the in-flight batch. Do not synthesize its missing history.
+        let next: number;
+        if (values && read.probe) {
+          if (trace.slot===undefined || trace.slot===-1) {
+            if (trace.samples.length) trace.samples.clear();
+            trace.slot=-1;
+            continue;
+          }
+          next=Number((values[offset+trace.slot] & read.probe.mask)!==0);
+        } else next=read();
         if (waiting && trace.previous!==undefined) {
-          if (triggered(detection, trace.previous, next)) {
+          if (trace.slot!==-1 && triggered(detection, trace.previous, next)) {
             captured = tick;
             rearm.hidden = false;
             trace.row.classList.add("trigger-hit");
           }
           trace.previous = next;
         }
+        if (trace.slot===-1) trace.slot=undefined;
         trace.samples.record(next, tick === lastTick);
       }
       lastTick = tick;

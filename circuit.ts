@@ -6,6 +6,14 @@ import type {Rect} from "./selection.ts";
 export {loadEvents} from "./event-frame.ts";
 
 export type Side = "up" | "right" | "down" | "left";
+export type SignalReader = (() => number) & {probe?: {x:number; y:number; mask:number}};
+
+// A full observer can read the board on every tick. An analyzer can
+// instead read only its selected cells until the final board is ready.
+type Observer = (() => void) | {
+  points: Uint16Array;
+  record(values?:Uint8Array, offset?:number): void;
+};
 
 export function packInputs(up: number, right: number, down: number, left: number) {
   return ((up & 4) >> 2) | ((right & 8) >> 2) | ((down & 1) << 2) | ((left & 2) << 2);
@@ -108,12 +116,12 @@ export async function createCircuit(width: number, height: number, Engine?: Even
 
   // Bind the address once. A signal can feed multiple monitors and the
   // analyzer, so retain its sampled bit until the next event step.
-  function bitReader(pos: number, mask: number) {
+  function bitReader(pos: number, mask: number): SignalReader {
     const x = pos % stride, y = Math.floor(pos / stride);
     // Held inputs can change between two samples of the same tick.
     if (!interior(x, y)) return () => Number((current[pos] & mask) !== 0);
     let seen = -1, value = 0;
-    return () => {
+    const read = () => {
       if (!dirty || !events) return Number((current[pos] & mask) !== 0);
       if (seen !== observation) {
         value = Number((readEvent(events, pos, x, y) & mask) !== 0);
@@ -121,6 +129,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       }
       return value;
     };
+    read.probe={x,y,mask};
+    return read;
   }
 
   function startEvents() {
@@ -336,15 +346,20 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     initial=false;
   }
 
-  function replay(frame:Frame, sample?:()=>void) {
-    const {changes,ends,snapshot}=frame;
+  function replay(frame:Frame, observer?:Observer) {
+    const {changes,ends,snapshot,samples}=frame;
+    if (samples && typeof observer==="object") {
+      const stride=observer.points.length/2;
+      for (let t=0;t<frame.ticks-1;t++) observer.record(samples,t*stride);
+    }
     if (ends) {
+      if (typeof observer!=="function") throw new Error("Missing transition observer");
       let from=0;
       for (let i=0;i<ends.length;i++) {
         apply(changes,from,ends[i]);
         from=ends[i];
         if (snapshot && i===ends.length-1) swap();
-        sample!();
+        observer();
       }
     } else if (snapshot) swap();
     else apply(changes);
@@ -353,10 +368,11 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       stateRevision++;
     }
     initial=false;
+    if (typeof observer==="object") observer.record();
     return frame.ticks;
   }
 
-  async function stepFrame(limit:number,budget:number,sample?:()=>void) {
+  async function stepFrame(limit:number,budget:number,observer?:Observer) {
     if (!Number.isSafeInteger(limit) || limit<0 || limit>65535) throw new RangeError("Invalid frame limit");
     if (!limit) return 0;
     if (pending) throw new Error("A tick is already in progress");
@@ -372,7 +388,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
             compile=false;
             replayInputs(remote);
           }
-          frame=await remote.run(limit,budget,!!sample);
+          frame=await remote.run(limit,budget,typeof observer==="object" ? observer.points : !!observer);
         } catch (error) {
           if (pending!==batch) return 0;
           remote?.dispose();
@@ -385,21 +401,23 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         if (frame) {
           if (pending!==batch) return 0;
           if (frame.snapshot) await stage(frame.snapshot,batch);
-          return pending===batch ? replay(frame,sample) : 0;
+          return pending===batch ? replay(frame,observer) : 0;
         }
-      } else if (events) {
+      }
+      if (events) {
         // A circuit previously stepped synchronously already has a local
         // engine. Preserve its live state until reset.
         events.stepN(1);
         dirty=true;
         observation++;
         lastCell=-1;
-        sample?.();
-        return 1;
+      } else {
+        // This also completes the requested tick after a worker error.
+        if (!await sweep(batch) || pending!==batch) return 0;
+        swap();
       }
-      if (!await sweep(batch) || pending!==batch) return 0;
-      swap();
-      sample?.();
+      if (typeof observer==="object") observer.record();
+      else observer?.();
       return 1;
     } finally {
       if (pending===batch) finishBatch();
