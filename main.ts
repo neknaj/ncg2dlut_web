@@ -573,14 +573,17 @@ async function start(width: number, height: number,
     if (label) syncLink(label);
   };
   const editor = setupEditor(cells, circuit, lutApi, (index, lut) => {
-    remember({x:index % width, y:Math.floor(index / width), w:1, h:1});
+    const x=index % width, y=Math.floor(index / width);
+    if (circuit.getLut(x+1,y+1) === lut) return;
+    remember({x,y,w:1,h:1});
     unsavedFile = large;
-    circuit.setLut(index % width + 1, Math.floor(index / width) + 1, lut);
+    circuit.setLut(x+1,y+1,lut);
     render();
     syncLink();
   });
-  function replace(area: Rect, luts: BigUint64Array) {
+  function replace(area: Rect, luts: BigUint64Array, before?: BigUint64Array<ArrayBuffer>) {
     if (!circuit.replaceRect(area,luts)) return;
+    if (before) remember(area,before);
     unsavedFile = large;
     editor.replace(area);
     render();
@@ -604,10 +607,7 @@ async function start(width: number, height: number,
       const local={...rect,x:0,y:0};
       function commit({result,luts}: ReturnType<typeof tools.perform>) {
         if (op === "copy" || op === "cut") report(rect.w + "×" + rect.h + " をコピー");
-        if (luts) {
-          remember(area,before.luts);
-          replace(area,luts);
-        }
+        if (luts) replace(area,luts,before.luts);
         return {...result,x:rect.x,y:rect.y};
       }
       if (before.luts.length<65536 || op==="copy") return commit(tools.perform(before,local,op));
