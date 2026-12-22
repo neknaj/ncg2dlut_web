@@ -1,5 +1,6 @@
 import {loadEvents, simulate, type Command, type Events, type Reply} from "./event-frame.ts";
 import {chunkSize} from "./file-image.ts";
+import {scatterLuts, type SparseLayout} from "./layout-transfer.ts";
 
 let engine: Events;
 
@@ -9,9 +10,13 @@ function send(data: Reply, transfer: Transferable[] = []) {
 
 // Copy LUTs once, using a single transferable scratch buffer. The Wasm
 // memory containing the editable circuit remains on the main thread.
-async function receive(size:number) {
+async function receive(size:number, entries?:SparseLayout) {
   const luts = new BigUint64Array(size);
   const bytes = new Uint8Array(luts.buffer);
+  if (entries) {
+    scatterLuts(bytes,entries);
+    return luts;
+  }
   let chunk = new Uint8Array(Math.min(chunkSize,bytes.length));
   for (let offset=0;offset<bytes.length;offset+=chunk.length) {
     chunk = await new Promise<Uint8Array<ArrayBuffer>>(resolve=>{
@@ -29,7 +34,7 @@ async function run({data}:MessageEvent<Command>) {
     if (data.init) {
       const {width,height,base} = data.init;
       const Factory = await loadEvents(true,base);
-      engine = new Factory(width,height,await receive(width*height));
+      engine = new Factory(width,height,await receive(width*height,data.init.entries));
     }
     const frame=simulate(engine,data);
     const transfer: Transferable[]=[frame.changes.buffer];

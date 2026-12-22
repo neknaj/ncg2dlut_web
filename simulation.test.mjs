@@ -276,6 +276,49 @@ if (!isMainThread) {
     }
   }
 
+  // A sparse reset can send just the occupied LUTs to a fresh worker.
+  // An empty entry list is a complete layout too.
+  {
+    const w=2049,h=513;
+    const actual=await createCircuit(w,h,Rust);
+    const wat=await createCircuit(w,h);
+    const Base=globalThis.Worker, sent=[];
+    let chunks=0;
+    globalThis.Worker=class extends Base {
+      postMessage(data,...args) {
+        if (data.init) sent.push(data.init.entries?.byteLength);
+        if (data instanceof Uint8Array) chunks++;
+        return super.postMessage(data,...args);
+      }
+    };
+    try {
+      for(const n of [0,3,2]) {
+        for(const b of [actual,wat]) {
+          if (n===3) {
+            b.setLut(1,1,0xffffffffffffffffn);
+            b.setLut(2,1,0xfedcba9876543210n);
+            b.setLut(w,h,0x8888888888888888n);
+          }
+          if (n===2) b.setLut(1,1,0n);
+          b.reset();
+          b.setInput("down",w,true);
+        }
+        const count=await actual.stepFrame(5,1000);
+        assert.equal(count,5);
+        wat.stepN(count);
+        assert.deepEqual(actual.states,wat.states);
+        assert.equal(actual.getLut(w,h),wat.getLut(w,h));
+        assert.equal(sent.at(-1),12*n);
+      }
+      assert.deepEqual(sent,[0,36,24]);
+      assert.equal(chunks,0);
+    } finally {
+      globalThis.Worker=Base;
+      actual.dispose();
+      wat.dispose();
+    }
+  }
+
   // Switch out of the worker after a dense tick. The last complete
   // board, including input edges, must be the starting point for WAT.
   for (const transition of ["manual","error","reset"]) {

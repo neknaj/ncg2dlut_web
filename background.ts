@@ -1,10 +1,11 @@
 import type {Command,Frame,Reply} from "./event-frame.ts";
+import type {SparseLayout} from "./layout-transfer.ts";
 
 // Only one batch can be outstanding. All later input changes belong to
 // the next batch. Closing a session also rejects an outstanding LUT copy.
-export function eventSession(width:number,height:number,luts:Uint8Array) {
+export function eventSession(width:number,height:number,luts:Uint8Array,entries?:SparseLayout) {
   const worker=new Worker(new URL("./event-worker.ts",import.meta.url), {type:"module"});
-  let init:Command["init"]={width,height,base:new URL(".",location.href).href};
+  let init:Command["init"]={width,height,base:new URL(".",location.href).href,entries};
   let inputs:Command["inputs"]=[];
   let spare:Uint8Array | undefined;
   let rejectPending:((reason:Error)=>void) | undefined;
@@ -29,8 +30,9 @@ export function eventSession(width:number,height:number,luts:Uint8Array) {
           rejectPending=undefined;
           resolve(data);
         };
-        worker.postMessage({init,inputs,limit,budget,observe,spare} satisfies Command,
-          spare ? [spare.buffer] : []);
+        const transfer=spare ? [spare.buffer] : [];
+        if (init?.entries) transfer.push(init.entries.buffer);
+        worker.postMessage({init,inputs,limit,budget,observe,spare} satisfies Command,transfer);
         spare=undefined;
         init=undefined;
         inputs=[];

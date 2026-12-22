@@ -1,3 +1,5 @@
+import type {SparseLayout} from "./layout-transfer.ts";
+
 export interface Events {
   setInput(side: number, index: number, high: boolean): void;
   stepN(count: number): void;
@@ -35,7 +37,7 @@ export type Command = {
   inputs: [number, number, boolean][];
   // A retired frame, never the board that the UI is still displaying.
   spare?: Uint8Array;
-  init?: {width: number; height: number; base: string};
+  init?: {width: number; height: number; base: string; entries?: SparseLayout};
 };
 
 export type Frame = {

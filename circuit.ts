@@ -55,6 +55,9 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   const siteLimit = 8192;
   const trackSites = occupied.length > 1048576;
   let sites = trackSites ? new Set<number>() : undefined;
+  function sparseLayout() {
+    return sites && gatherLuts(bytes,sites,sites.size);
+  }
   function indexSites(start: number, length: number) {
     if (!sites) return;
     const part = occupied.subarray(start,start+length);
@@ -415,7 +418,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         let frame:Frame | undefined;
         try {
           if (!remote) {
-            remote=eventSession(width,height,bytes);
+            remote=eventSession(width,height,bytes,sparseLayout());
             compile=false;
             replayInputs(remote);
           }
@@ -582,9 +585,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
         // existing layout still transfers every cell, including clears.
         if (source) {
           if (!revision && sites) job.sparseLimit = siteLimit;
-        } else if (sites) {
-          job.entries = gatherLuts(bytes,sites,sites.size);
-        }
+        } else job.entries = sparseLayout();
         worker.postMessage(job, job.entries ? [job.entries.buffer] : []);
       });
     } finally {
