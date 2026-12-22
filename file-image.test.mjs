@@ -74,6 +74,7 @@ if (!isMainThread) {
     await copy.loadFile(source);
     assert.equal(copy.layoutRevision,1);
     assert.deepEqual(copy.occupied,board.occupied);
+    assert.equal(copy.occupiedCount,board.occupiedSites.size);
     assert.deepEqual(copy.occupiedSites,board.occupiedSites);
     assert.equal(copy.occupiedSites.has(width*height-1),true);
     assert.equal(await copy.wouldClip(width-1,height),true);
@@ -95,6 +96,20 @@ if (!isMainThread) {
     assert.equal(saved.type,"application/octet-stream");
     assert(Buffer.from(await source.arrayBuffer()).equals(Buffer.from(await saved.arrayBuffer())));
     assert.deepEqual(counts,{load:9,index:2,save:9});
+
+    // The exact count can shortcut the initial overview. A later edit
+    // must never use the count for a previous layout.
+    const full=await createCircuit(512,512), imported=await createCircuit(512,512);
+    try {
+      const cells=512*512;
+      full.loadLayout(new Uint8Array(cells*8+64).fill(1,64));
+      assert.equal(full.occupiedCount,cells);
+      await imported.loadFile(await full.file());
+      assert.equal(imported.occupiedCount,cells);
+      imported.setLut(1,1,0n);
+      assert.equal(imported.occupiedCount,undefined);
+      assert.equal(imported.occupied[0],0);
+    } finally { full.dispose(); imported.dispose(); }
 
     edit=true;
     await assert.rejects(copy.file(),/保存中に回路が変更/);

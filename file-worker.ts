@@ -30,11 +30,11 @@ self.onmessage = async ({data}: MessageEvent<FileJob>) => {
     if (source) {
       await readImage(memory,source,width,height);
       const runtime = await loadRuntime(memory);
-      runtime.indexLuts(headerSize,size,cells);
+      const occupiedCount = runtime.indexLuts(headerSize,size,cells);
       // Release no bytes to the new circuit until the full image is valid.
       await exchange("load",luts);
       await exchange("index",new Uint8Array(memory.buffer,size,cells));
-      send({kind:"done"});
+      send({kind:"done",occupiedCount});
     } else {
       await exchange("save",luts);
       send({kind:"done", file:await writeImage(memory,width,height)});

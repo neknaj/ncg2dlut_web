@@ -44,6 +44,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   const luts = new DataView(memory.buffer, header, lutSize);
   const bytes = new Uint8Array(memory.buffer, header, lutSize);
   let layoutRevision = 0, stateRevision = 0;
+  let indexedRevision = 0, indexedCount: number | undefined = 0;
   let editedCell: number | undefined;
   let changedCells: Uint32Array | undefined;
   let rowActivity: {revision:number; rows:Uint8Array} | undefined;
@@ -452,12 +453,19 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     }
   }
 
+  // Counts supplied by the codec belong to one complete layout only.
+  function indexed(count: number | undefined) {
+    editedCell = undefined;
+    layoutRevision++;
+    indexedRevision = layoutRevision;
+    indexedCount = count;
+  }
+
   function reindex() {
     const count = runtime.indexLuts(header, occupied.byteOffset, occupied.length);
     sites = trackSites && count <= siteLimit ? new Set() : undefined;
     if (count) indexSites(0,occupied.length);
-    editedCell = undefined;
-    layoutRevision++;
+    indexed(count);
   }
 
   const lifetime = new AbortController();
@@ -572,10 +580,9 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     // Import into a new, unpublished circuit. Validation precedes activation.
     async loadFile(source: Blob) {
       if (source.size !== fileSize) throw new RangeError("Invalid file size");
-      if (await transferFile(source)) {
-        editedCell = undefined;
-        layoutRevision++;
-      } else {
+      const loaded = await transferFile(source);
+      if (loaded) indexed(loaded.occupiedCount);
+      else {
         await readImage(memory,source,width,height,lifetime.signal);
         reindex();
       }
@@ -657,6 +664,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       events?.free();
       events=undefined;
     },
+    get occupiedCount() { return indexedRevision === layoutRevision ? indexedCount : sites?.size; },
     get occupied(): Readonly<Uint8Array> { return occupied; },
     get occupiedSites(): ReadonlySet<number> | undefined { return sites; },
     get initialLow() { return initial; },

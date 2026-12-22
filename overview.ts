@@ -8,7 +8,7 @@ const palette = new Uint32Array(Uint8Array.of(
   8,8,8,255, 122,122,122,255, 255,160,32,255, 255,160,32,255,
 ).buffer);
 type MapSource = Pick<Circuit, "width" | "states" | "occupied" | "layoutRevision" | "stateRevision" | "changes"> &
-  Partial<Pick<Circuit, "occupiedSites" | "initialLow" | "editedCell" | "activeRows">>;
+  Partial<Pick<Circuit, "occupiedSites" | "occupiedCount" | "initialLow" | "editedCell" | "activeRows">>;
 type Bounds = Omit<Region, "size">;
 
 export function fullSizeMap(width:number, height:number, pitch:number, ratio:number) {
@@ -166,18 +166,34 @@ export function reducedPixels(circuit: MapSource, {x,y,cols,rows}: Bounds, w: nu
       output[p] = color;
       return {x:u,y:v,cols:1,rows:1};
     }
+    const firstLow = lastLayout < 0 && circuit.initialLow;
     const changes = !layout && state === lastState+1 ? circuit.changes : undefined;
     lastState = state;
     lastLayout = circuit.layoutRevision;
     if (layout) {
       const sites = circuit.occupiedSites;
-      if (sites) {
+      const count = circuit.occupiedCount;
+      if (count === circuit.occupied.length || count === 0) {
+        // The codec already counted every non-empty LUT. At reset a
+        // uniform layout also determines the colour of every pixel.
+        const color = Number(count !== 0);
+        base.fill(color);
+        if (firstLow) {
+          output.fill(palette[color]);
+          return {x:0,y:0,cols:w,rows:h};
+        }
+      } else if (sites) {
         base.fill(0);
+        if (firstLow) output.fill(palette[0]);
         for (const index of sites) {
           const i = index%width-x, j = Math.floor(index/width)-y;
-          if (i>=0 && i<cols && j>=0 && j<rows)
-            base[Math.floor(j*h/rows)*w + Math.floor(i*w/cols)] = 1;
+          if (i>=0 && i<cols && j>=0 && j<rows) {
+            const p = Math.floor(j*h/rows)*w + Math.floor(i*w/cols);
+            base[p] = 1;
+            if (firstLow) output[p] = palette[1];
+          }
         }
+        if (firstLow) return {x:0,y:0,cols:w,rows:h};
       } else if (single) {
         // At one cell per pixel the unpadded occupancy rows are already
         // in palette order, including when zoomed into a subrectangle.

@@ -502,6 +502,29 @@ check(circuit.layoutRevision > revision && overviewPixels(circuit, pixels) && co
   const palette = new Uint32Array(Uint8Array.of(8,8,8,255,122,122,122,255,255,160,32,255).buffer);
   const cell = (x:number, y:number) => (y+view.y)*width + x+view.x;
   const state = (i:number) => i + 2*Math.floor(i/width) + stride+1;
+  for (const entries of [new Set<number>(), new Set([cell(-1,0),cell(0,0),cell(16,10)]), undefined]) {
+    const loaded = {...source, initialLow:true, occupiedSites:entries,
+      occupiedCount:entries?.size ?? width*height,
+      occupied:source.occupied.slice().fill(entries ? 0 : 1)};
+    if (entries) for (const i of entries) loaded.occupied[i]=1;
+    const frame=new Uint32Array(w*h);
+    const first=reducedPixels(loaded,view,w,h,frame);
+    check(first()?.cols===w && !first(), "first LOW projection and stable frame");
+    for (let i=0;i<frame.length;i++) {
+      const used = !entries || (entries.size>0 && (i===0 || i===frame.length-1));
+      check(frame[i]===palette[Number(used)], "full, empty and sparse initial pixels");
+    }
+    loaded.initialLow=false;
+    loaded.states[state(cell(0,0))]=15;
+    loaded.stateRevision++;
+    loaded.changes=Uint32Array.of(cell(0,0)<<4|15);
+    check(first()?.cols===1 && frame[0]===palette[2], "activity over a fast initial projection");
+    loaded.states[state(cell(0,0))]=0;
+    loaded.stateRevision++;
+    loaded.changes=Uint32Array.of(cell(0,0)<<4);
+    check(first()?.cols===1 && Number(frame[0])===palette[Number(!entries || entries.size>0)],
+      "LOW restores the original projection");
+  }
   function verify() {
     const dirty = paint();
     if (dirty) for (let y=dirty.y; y<dirty.y+dirty.rows; y++) {
