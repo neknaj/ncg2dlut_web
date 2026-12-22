@@ -3,6 +3,8 @@ import {readFile} from "node:fs/promises";
 import {Worker, isMainThread, parentPort, workerData} from "node:worker_threads";
 import {createCircuit} from "./circuit.ts";
 import {simulate} from "./event-frame.ts";
+import {createTools} from "./selection.ts";
+import {transformSession} from "./selection-task.ts";
 
 // Run the production worker and Wasm modules. Node supplies the file fetch
 // and the message delivery API. ArrayBuffers really change ownership.
@@ -28,6 +30,30 @@ if (!isMainThread) {
     }
   };
   const Rust=class { constructor() { throw new Error("Expected a background engine"); } };
+  // The transform worker has its own edit memory. A rotation must not
+  // mutate the undo image or the clipboard owned by the main thread.
+  {
+    const tools=await createTools();
+    const session=transformSession();
+    const width=513, height=301;
+    const luts=BigUint64Array.from({length:width*height},(_,i)=>BigInt(i)*0x123456789abcn);
+    const design={width,height,luts};
+    const rect={x:11,y:17,w:267,h:139};
+    const before=luts.slice();
+    tools.perform(design,rect,"copy");
+    try {
+      for (const op of ["rotate90","rotate270","flipX","flipY"]) {
+        const result=await session.run({design,rect,op});
+        assert.deepEqual(result,tools.perform(design,rect,op));
+        assert.deepEqual(luts,before);
+        assert.deepEqual(tools.clipboard(),{w:267,h:139});
+      }
+      const pending=session.run({design,rect,op:"rotate90"});
+      session.close();
+      assert.equal(await pending,undefined);
+      assert.equal(await session.run({design,rect,op:"flipY"}),undefined);
+    } finally { session.close(); }
+  }
   function loadTables(board,luts) {
     const image=board.captureLayout();
     image.set(new Uint8Array(luts.buffer),64);

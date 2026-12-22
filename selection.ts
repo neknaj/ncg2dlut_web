@@ -26,7 +26,10 @@ export async function createTools() {
     if (x < 0 || y < 0 || w < 1 || h < 1 || x + Math.max(w, dw) > width || y + Math.max(h, dh) > height)
       throw new Error("範囲が盤面からはみ出すため中止");
     const result = { x, y, w: dw, h: dh };
-    words.set(luts);
+    // A full overwrite does not need to copy the previous contents into
+    // the working grid. Partial edits must preserve the surrounding cells.
+    const all = dw===width && dh===height;
+    if (!all || (op!=="paste" && op!=="clear" && op!=="fill")) words.set(luts);
     if (op === "copy" || op === "cut") {
       edit.copyRect(ptr, width, clip, w, w, h);
       cw = w;
@@ -47,7 +50,7 @@ export async function createTools() {
 }
 
 export function selectRange(cells: import("./viewport.ts").Cells, width: number, initial: number,
-    select: (index: number) => void, perform: (rect: Rect, op: Operation) => Rect) {
+    select: (index: number) => void, perform: (rect: Rect, op: Operation) => Rect | Promise<Rect | undefined>) {
   let anchor = initial;
   let rect: Rect;
   const status = document.querySelector("#range")!;
@@ -86,13 +89,40 @@ export function selectRange(cells: import("./viewport.ts").Cells, width: number,
     };
   });
   document.onmouseup = () => { dragging = false; };
-  function execute(op: Operation) {
-    const result = perform(rect, op);
+  const buttons=document.querySelectorAll<HTMLButtonElement>("[data-op]");
+  let busy=false, disposed=false;
+  let progress:number|undefined;
+  function setBusy(value:boolean) {
+    busy=value;
+    for (const button of buttons) button.disabled=value;
+    if (value) {
+      status.setAttribute("aria-busy","true");
+      // Avoid reflowing the toolbar for operations shorter than a glance.
+      progress=window.setTimeout(()=>{ status.textContent=rect.w+"×"+rect.h+" 処理中…"; },150);
+    } else {
+      clearTimeout(progress);
+      status.removeAttribute("aria-busy");
+      status.textContent=rect.w+"×"+rect.h;
+    }
+  }
+  async function execute(op: Operation) {
+    if (busy || disposed) return;
+    const original=rect;
+    const pending=perform(original,op);
+    let result:Rect|undefined;
+    if (pending instanceof Promise) {
+      setBusy(true);
+      try { result=await pending; }
+      finally { if (!disposed) setBusy(false); }
+    } else result=pending;
+    if (disposed || !result) return;
+    // A click while waiting selects a different cell. Keep that selection.
+    if (rect!==original) { select(anchor); return; }
     const first = result.y * width + result.x;
     mark(first, first + (result.h - 1) * width + result.w - 1);
     select(first);
   }
-  document.querySelectorAll<HTMLButtonElement>("[data-op]").forEach(b => {
+  buttons.forEach(b => {
     b.onclick = () => execute(b.dataset.op as Operation);
   });
   document.onkeydown = event => {
@@ -105,5 +135,9 @@ export function selectRange(cells: import("./viewport.ts").Cells, width: number,
       event.preventDefault();
       execute(op);
     }
+  };
+  return () => {
+    disposed=true;
+    if (busy) setBusy(false);
   };
 }

@@ -11,6 +11,8 @@ import { setupEditor, layout } from "./editor.ts";
 import { createBinary, fragment, address, fileDimensions, historyLimit, historyBytes, unpack, type Design } from "./binary.ts";
 import { sealHistory, validateHistory } from "./history-image.ts";
 import { createTools, selectRange, type Rect } from "./selection.ts";
+import { transformSession } from "./selection-task.ts";
+import { yieldTask } from "./background.ts";
 import { loadLut } from "@neknaj/ncg2dlut-wat";
 
 const form = document.querySelector<HTMLFormElement>("#size")!;
@@ -502,6 +504,8 @@ async function start(width: number, height: number,
     hideWarning();
     stop();
     progress(false);
+    disposeSelection();
+    transforms.close();
     io.dispose();
     cells.dispose();
     waves.dispose();
@@ -580,7 +584,8 @@ async function start(width: number, height: number,
   let selected = waves.initial ?? editor.initial;
   if (selected !== editor.initial) editor.select(selected);
   waves.select(selected);
-  selectRange(cells, width, selected, i => {
+  const transforms=transformSession();
+  const disposeSelection=selectRange(cells, width, selected, i => {
     selected = i;
     editor.select(i);
     waves.select(i);
@@ -591,13 +596,29 @@ async function start(width: number, height: number,
       const area = {...rect, w:Math.max(rect.w,target.w), h:Math.max(rect.h,target.h)};
       if (area.x + area.w > width || area.y + area.h > height) throw new Error("範囲が盤面からはみ出すため中止");
       const before = snapshot(area);
-      const { result, luts } = tools.perform(before, {...rect,x:0,y:0}, op);
-      if (op === "copy" || op === "cut") report(rect.w + "×" + rect.h + " をコピー");
-      if (luts) {
-        remember(area, before.luts);
-        replace(area, luts);
+      const local={...rect,x:0,y:0};
+      function commit({result,luts}: ReturnType<typeof tools.perform>) {
+        if (op === "copy" || op === "cut") report(rect.w + "×" + rect.h + " をコピー");
+        if (luts) {
+          remember(area,before.luts);
+          replace(area,luts);
+        }
+        return {...result,x:rect.x,y:rect.y};
       }
-      return {...result,x:rect.x,y:rect.y};
+      if (before.luts.length<65536 || op==="copy") return commit(tools.perform(before,local,op));
+      const version=circuit.layoutRevision, request=revision;
+      return (async () => {
+        const transformed = op==="rotate90" || op==="rotate270" || op==="flipX" || op==="flipY"
+          ? await transforms.run({design:before,rect:local,op}) : await yieldTask();
+        if (refreshLink!==syncLink) return;
+        if (version!==circuit.layoutRevision || request!==revision) {
+          report("回路が変更されたため、範囲操作を中止しました。");
+          return;
+        }
+        // Apply the entire result at a tick boundary. A worker startup
+        // failure falls back to the same WAT operation on the main thread.
+        return commit(transformed ?? tools.perform(before,local,op));
+      })().catch(error => { if (refreshLink===syncLink) fail(error); return undefined; });
     } catch (error) {
       fail(error);
       return rect;
