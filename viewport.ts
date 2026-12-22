@@ -227,10 +227,10 @@ export class Cells extends Map<number, HTMLButtonElement> {
     };
     view.addEventListener("wheel", wheel, {passive: false});
     // Let the layout of the new controls and trace rows finish before
-    // building the initial projection of a large file.
+    // building the first overview, including its boundary buttons.
     let firstFit: number | undefined;
     const observer = new ResizeObserver(() => {
-      if (bounds || width * height <= 1048576) return resize();
+      if (bounds || width * height <= 4096) return resize();
       firstFit ??= requestAnimationFrame(() => {
         firstFit = undefined;
         if (!bounds) resize();

@@ -314,16 +314,20 @@ async function start(width: number, height: number,
     button.title=button.dataset.description+"  in:"+((flags>>1)&1)+" out:"+(flags&1);
   }
   let hovered: HTMLButtonElement | undefined;
+  let autoPins = false;
+  function placePort(button: HTMLButtonElement, {side,index}: Port) {
+    const x = side==="left" ? 0 : side==="right" ? width+1 : index;
+    const y = side==="up" ? 0 : side==="down" ? height+1 : index;
+    button.style.gridArea = (y + 1) + " / " + (x + 1);
+  }
   function mountPort(i: number) {
     const pin = ports[i];
     const {side,index} = pin;
-    const x = side==="left" ? 0 : side==="right" ? width+1 : index;
-    const y = side==="up" ? 0 : side==="down" ? height+1 : index;
     const button = document.createElement("button");
     button.className = "port";
     button.dataset.pin = side[0].toUpperCase()+index;
     button.setAttribute("aria-label", side + " " + index);
-    button.style.gridArea = (y + 1) + " / " + (x + 1);
+    if (!autoPins) placePort(button,pin);
     button.onpointerenter=()=>{ hovered=button; portTitle(button,previousPorts[i]); };
     button.onpointerleave=()=>{ if (hovered===button) hovered=undefined; };
     button.onfocus=()=>portTitle(button,previousPorts[i]);
@@ -359,12 +363,19 @@ async function start(width: number, height: number,
       button.remove();
       ports[i].button = undefined;
     }
+    // A fresh, complete overview mounts each side in index order. After
+    // scrolling, reused buttons can be in any order, so place them explicitly.
+    const wasAuto = autoPins;
+    autoPins = cells.overview && next.size === ports.length && (wasAuto || !visible.length);
     visible = [...next];
     if (!target) return;
+    target.classList.toggle("auto-pins",autoPins);
     const tiny = cells.overview && pitch < 20;
     const fragment = document.createDocumentFragment();
     for (const i of visible) {
-      const button = ports[i].button ??= mountPort(i);
+      const pin = ports[i];
+      if (wasAuto && !autoPins && pin.button) placePort(pin.button,pin);
+      const button = pin.button ??= mountPort(i);
       if (tiny !== tinyPorts) previousPorts[i] = -1;
       if (button.parentElement === target) continue;
       previousPorts[i] = -1;

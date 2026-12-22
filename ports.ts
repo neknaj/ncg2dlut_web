@@ -105,6 +105,7 @@ export function connectedSignals(circuit:Circuit, ports:readonly Pick<Port,"side
 }
 
 export function portLabels(circuit:Circuit, port:Port, aliases:ReadonlyMap<string,string>) {
+  if (!aliases.size) return {input:undefined,output:undefined};
   const {x,y,dir} = portCell(circuit,port.side,port.index);
   const d = "URDL"[dir];
   const label = (type:string) => aliases.get(type+d+port.index) ?? aliases.get(type+x+"-"+y+d);

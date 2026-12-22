@@ -329,7 +329,15 @@ body > #lesson { position: sticky; z-index: 7; top: 0 }
 }
 .overview { --unit: calc(var(--pitch) * .33) }
 .overview .port :is(.pin-number,.pin-names) { display: none }
-.overview.tiny .port { justify-content: center }
+/* Reserve the two left corners. The top and bottom rows fill first,
+   then the left/right pairs advance together down the side columns. */
+.overview.with-ports.auto-pins::before, .overview.with-ports.auto-pins::after { content: ""; grid-column: 1; grid-row: 1 }
+.overview.with-ports.auto-pins::after { grid-row: -2 }
+.overview.auto-pins .port[data-side=up] { grid-row: 1 }
+.overview.auto-pins .port[data-side=down] { grid-row: -2 }
+.overview.auto-pins .port[data-side=left] { grid-column: 1 }
+.overview.auto-pins .port[data-side=right] { grid-column: -2 }
+.overview.tiny .port { justify-content: center; appearance: none; font: 10px/1 monospace }
 .overview.tiny .port.connected-in::before, .overview.tiny .port.connected-out::after {
   content: ""; box-sizing: border-box; flex: 0 0 90%; height: 90%; pointer-events: none;
 }
