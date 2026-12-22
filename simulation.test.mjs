@@ -389,6 +389,47 @@ if (!isMainThread) {
     for (let t=1;t<9;t++) for (let i=0;i<count;i++)
       assert.equal(frame.samples[(t-1)*count+i],read(points[i*2],points[i*2+1],t));
   }
+  // Deterministic worker clock. Exercise single ticks, sampled blocks,
+  // a short final block, and transitions back to one tick when busy.
+  for (const probes of [0,1,9,65]) {
+    const points=Uint16Array.from({length:2*probes},(_,i)=>i+1);
+    const state=(i,t)=>(i*7+t*3)&15;
+    let tick=0;
+    const blocks=[];
+    const engine={
+      getState(x){return state((x-1)/2,tick);},
+      stepN(n){blocks.push(n);tick+=n;},
+      stepSamples(n,sites){
+        assert.equal(sites,points);
+        const result=Uint8Array.from({length:n*probes},(_,i)=>state(i%probes,tick+1+Math.floor(i/probes)));
+        this.stepN(n);
+        return result;
+      },
+      takeChanges(){return new Uint32Array();},
+    };
+    for (const [limit,budget,clock] of [
+      [1,4,()=>0], [9,0,()=>0], [63,4,()=>tick], [69,4,()=>0],
+      [12,4,()=>tick<8?0:3+(tick-8)*0.1], [65535,4,()=>0],
+    ]) {
+      tick=0;
+      blocks.length=0;
+      const frame=simulate(engine,{inputs:[],observe:points,limit,budget},clock);
+      const max=Math.min(limit,2048,Math.floor(65536/Math.max(1,probes)));
+      const count=limit===63?4:!budget?1:max;
+      assert.equal(frame.ticks,count);
+      assert.equal(tick,count);
+      assert(blocks.every(n=>n>=1 && n<=64));
+      if (limit===12) assert.deepEqual(blocks,[1,1,1,1,4,1,1,1,1]);
+      if (limit===69) assert.deepEqual(blocks,[1,1,1,1,4,8,16,32,5]);
+      if (limit===65535) assert(blocks.includes(64));
+      if (count===1) assert.equal(frame.samples,undefined);
+      else {
+        assert.equal(frame.samples.length,(count-1)*probes);
+        for(let t=1;t<count;t++)for(let i=0;i<probes;i++)
+          assert.equal(frame.samples[(t-1)*probes+i],state(i,t));
+      }
+    }
+  }
   let failed=0;
   globalThis.Worker=class { constructor() { throw new Error("blocked"); } };
   const fallback=await createCircuit(5,1,Rust,()=>failed++);

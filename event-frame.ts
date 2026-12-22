@@ -54,7 +54,7 @@ export type Reply = Frame | {error: string} | {offset: number; chunk: Uint8Array
 
 // Keep the simulator in Wasm. Bound the amount of work replayed on the UI
 // thread; a frame may end early but can never end in the middle of a tick.
-export function simulate(engine: Events, command: Command): Frame {
+export function simulate(engine: Events, command: Command, now=()=>performance.now()): Frame {
   for (const [side,index,high] of command.inputs) engine.setInput(side,index,high);
   const points = command.observe instanceof Uint16Array ? command.observe : undefined;
   const stride = points ? points.length / 2 : 0;
@@ -75,12 +75,13 @@ export function simulate(engine: Events, command: Command): Frame {
     }
     else if (part.length) { parts.push(part); n+=part.length; }
   }
-  const start=performance.now();
+  const start=now();
+  let block=1, sampled=0;
   do {
-    // The last tick is available in the board update. Capture an earlier
-    // tick only once we know another one will run.
-    if (ticks && points) {
-      samples ??= new Uint8Array(stride * (max-1));
+    // A single step leaves its outputs on the board until the next step.
+    // A sampled block already includes its last row.
+    if (ticks>sampled && points) {
+      samples ??= new Uint8Array(stride * max);
       let offset=(ticks-1)*stride;
       // Avoid one Wasm call per cell on wide traces. For just a few
       // probes, individual reads avoid allocating a temporary array.
@@ -88,13 +89,29 @@ export function simulate(engine: Events, command: Command): Frame {
       else for (let i=0;i<points.length;i+=2)
         samples[offset++]=engine.getState(points[i],points[i+1]);
     }
-    engine.stepN(1);
+    if (block>1 && points && stride && engine.stepSamples) {
+      // The preceding single tick allocated the matrix. The last row
+      // in a block may be the final tick and is omitted from the reply.
+      samples!.set(engine.stepSamples(block,points),ticks*stride);
+      sampled=ticks+block;
+    } else engine.stepN(block);
     if (ends) {
       collect();
       ends[ticks]=n;
     }
-    ticks++;
-  } while (ticks<max && n<65536 && !snapshot && performance.now()-start<command.budget);
+    ticks+=block;
+    if (ticks>=max || n>=65536 || snapshot) break;
+    const elapsed=now()-start;
+    if (elapsed>=command.budget) break;
+    // Keep the first four ticks separate. Dense boards can consume the
+    // entire budget in one tick. Only group cheap ticks and limit the
+    // predicted interval between time checks to half a millisecond.
+    if (!ends && ticks>=4 && (!stride || engine.stepSamples)) {
+      const ms=Math.min(0.5,command.budget-elapsed);
+      const estimate=elapsed>0 ? Math.floor(ms*ticks/elapsed) : ticks;
+      block=Math.min(64,ticks,max-ticks,Math.max(1,estimate));
+    }
+  } while (true);
   if (!ends) collect();
   const changes=parts.length===1 ? parts[0] : new Uint32Array(n);
   if (parts.length>1) {
