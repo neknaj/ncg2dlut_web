@@ -373,6 +373,27 @@ if (!isMainThread) {
       }
       assert.deepEqual(sent,[0,36,24]);
       assert.equal(chunks,0);
+      // A live edit removes a HIGH cell from the current sparse index.
+      // Reset clears both that output and all four boundary input sides.
+      assert.notEqual(actual.getState(w,h),0);
+      actual.setLut(w,h,0n);
+      for (const side of ["left","right","up","down"]) actual.setInput(side,1,true);
+      actual.reset();
+      assert.equal(actual.states.some(Boolean),false);
+      actual.selectWat();
+      // Each WAT swap publishes all interior cells and the same LOW inputs.
+      for(let i=0;i<2;i++) {
+        assert.equal(await actual.stepFrame(1,0),1);
+        assert.equal(actual.states.some(Boolean),false);
+      }
+      actual.setLut(1,1,0xffffffffffffffffn);
+      actual.stepN(2);
+      assert.equal(actual.getState(1,1),15);
+      actual.reset();
+      assert.equal(actual.states.some(Boolean),false);
+      actual.setLut(1,1,0n);
+      actual.stepN(1);
+      assert.equal(actual.states.some(Boolean),false);
     } finally {
       globalThis.Worker=Base;
       actual.dispose();
@@ -493,11 +514,21 @@ if (!isMainThread) {
         assert.equal(large.states[h*(w+2)],0);
         assert.equal(large.getState(1,1),15*(i%2));
       }
+      // The first dense frame may replace the initial Wasm array
+      // without writing its interior. Reset before and after WAT.
+      large.setInput("up",1,true);
+      large.reset();
+      assert.equal(large.states.some(Boolean),false);
+      assert.equal(await large.stepFrame(1,0),1);
+      assert.equal(large.getState(1,1),15);
       large.selectWat();
       large.step();
       assert.equal(large.activeRows,undefined);
       large.reset();
       assert.equal(large.activeRows,undefined);
+      assert.equal(large.states.some(Boolean),false);
+      large.stepN(2);
+      assert.equal(large.states.some(Boolean),false);
     } finally { large.dispose(); }
   }
 

@@ -70,6 +70,36 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   const stateA = new Uint8Array(memory.buffer, fileSize, size);
   const stateB = new Uint8Array(memory.buffer, fileSize + size, size);
   let current: Uint8Array = stateA, next: Uint8Array = stateB;
+  // Reset always reuses A. A transferred Worker snapshot can replace
+  // current without ever writing the interior of either local buffer.
+  // A held input can change again while A is not the displayed buffer.
+  // Remember every ghost cell that was HIGH, including released inputs.
+  const inputWrites = trackSites ? new Set<number>() : undefined;
+  let firstWriteLayout: number | undefined;
+  function markWrite(target: Uint8Array) {
+    if (inputWrites && target === stateA) firstWriteLayout ??= layoutRevision;
+  }
+
+  function clearStates() {
+    if (!inputWrites) {
+      stateA.fill(0);
+      stateB.fill(0);
+      return;
+    }
+    if (firstWriteLayout !== undefined) {
+      // With a fixed layout every zero LUT has always produced LOW.
+      // An edit may have removed cells whose last output was HIGH.
+      if (sites && firstWriteLayout === layoutRevision) {
+        for (const i of sites) stateA[i + 2 * Math.floor(i / width) + width + 3] = 0;
+      } else stateA.fill(0);
+      firstWriteLayout = undefined;
+    }
+    // WAT and staged snapshots overwrite B's entire interior before
+    // exposing it. Only the held boundary inputs survive those writes.
+    for (const p of inputWrites) stateA[p] = stateB[p] = 0;
+    inputWrites.clear();
+  }
+
   let events: Events | undefined;
   let remote: ReturnType<typeof eventSession> | undefined;
   type Pending = [Side,number,boolean][];
@@ -79,6 +109,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   let observation = 0;
 
   function apply(changes: Uint32Array, from=0, to=changes.length) {
+    if (from < to) markWrite(current);
     for (let k=from; k<to; k++) {
       const change=changes[k], i=change>>>4;
       current[i + 2 * Math.floor(i / width) + width + 3] = change & 15;
@@ -100,6 +131,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     }
     changedCells = undefined;
     stateRevision++;
+    markWrite(current);
     if (!events.paddedSnapshot?.(current)) {
       const state = events.snapshot();
       for (let y = 0; y < height; y++) {
@@ -224,6 +256,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       return;
     }
     changedCells = undefined;
+    // Multiple synchronous ticks may write both buffers.
+    markWrite(stateA);
     for (let i = 0; i < ticks; i++) {
       runtime.next(width, height, header, current.byteOffset, next.byteOffset);
       stateRevision++;
@@ -238,6 +272,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     if (!!current[pos + delta] === high) return;
     events?.setInput(out,index,high);
     remote?.setInput(out,index,high);
+    if (high) inputWrites?.add(pos + delta);
     current[pos + delta] = next[pos + delta] = high ? inward : 0;
   }
 
@@ -252,6 +287,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   function restoreWatBuffer() {
     if (current.buffer===memory.buffer) return;
     const target=next===stateA ? stateB : stateA;
+    markWrite(target);
     target.set(current);
     current=target;
   }
@@ -338,6 +374,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   // A sub-grid has the same stride as the board. Shift the state pointers
   // to use the adjacent rows as ghosts and swap only after the final row.
   async function sweep(batch:Pending) {
+    markWrite(next);
     const rows=Math.max(1,Math.floor(262144/width));
     let start=performance.now();
     for (let y=0;y<height;y+=rows) {
@@ -355,6 +392,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   // Stage a large snapshot in the spare buffer, keeping the last complete
   // tick available to the editor while rows are copied.
   async function stage(snapshot:Uint8Array, batch:Pending) {
+    markWrite(next);
     let start=performance.now();
     for (let y=0;y<height;y++) {
       next.set(snapshot.subarray(y*width,(y+1)*width),(y+1)*stride+1);
@@ -773,8 +811,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       compile = !!Engine;
       current=stateA;
       next=stateB;
-      current.fill(0);
-      next.fill(0);
+      clearStates();
     },
   };
 }
