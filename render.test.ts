@@ -48,6 +48,52 @@ for (const stride of [0,1,3,64]) {
   }
 }
 
+// The first matching edge can precede the final 512 simulation ticks.
+// Compare both the watched channel and an unrelated channel against
+// a tick-by-tick capture. The watched cell is not the first probe.
+for (const edge of ["r","f","b"]) for (const after of [0,1,63,64,320,511]) {
+  for (const transition of [0,1,63,64,511,512,517,1530,2048]) {
+    const window=new ProbeWindow(Uint16Array.of(1,1,2,1,3,1));
+    const initial=edge==="f" ? 1 : 0;
+    const watch={slot:1,mask:8,edge,previous:initial,after};
+    window.clear(watch);
+    const expected=[new Samples(),new Samples()];
+    let t=0;
+    for (const count of [1,63,64,390,1,516,507]) {
+      const bytes=new Uint8Array(3*count);
+      for (let i=0;i<count;i++,t++) {
+        const sample=initial ^ Number(t>=transition && (t-transition)%3===0);
+        bytes[3*i+1]=sample ? 15 : 7;
+        bytes[3*i+2]=t%7;
+        if (t<=transition+after) {
+          expected[0].record(sample);
+          expected[1].record(Number((t%7 & 4)!==0));
+        }
+      }
+      window.append(count,bytes);
+    }
+    const age=transition<t ? t-transition-1 : undefined;
+    check(window.trigger?.age===age,"trigger time across probe blocks");
+    for (let c=0;c<2;c++) {
+      const actual=new Samples();
+      window.replay(actual,c+1,c ? 4 : 8);
+      check(actual.length===expected[c].length &&
+        actual.snapshot().every((value,i)=>value===expected[c].at(i)),"post-trigger history");
+    }
+    window.clear();
+    check(!window.trigger,"capture clears its trigger");
+  }
+}
+// Falling before the first block ends must arm the next rising edge.
+{
+  const capture=new ProbeWindow(Uint16Array.of(1,1));
+  capture.clear({slot:0,mask:1,edge:"r",previous:1,after:0});
+  capture.append(2,Uint8Array.of(1,0));
+  check(capture.trigger?.previous===0 && capture.trigger.age===undefined,"opposite edge");
+  capture.append(3,Uint8Array.of(1,0,1));
+  check(capture.trigger?.age===2,"first edge at block boundary");
+}
+
 const meter = new FrameRates();
 const baseline = 2 ** 32 + 12;
 meter.reset(baseline, 100);

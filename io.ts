@@ -291,7 +291,8 @@ export function setupIO(circuit:Circuit, ports:Port[], initial:string|null, chan
     capture(base?:ProbeWindow) {
       if (!batch || batch.base!==base) batch=outputBatch(active,base);
       if (!batch?.ready()) return;
-      batch.history?.clear();
+      // An extra monitor pin can widen the matrix. Analyzer slots stay first.
+      if (batch.history!==base) batch.history?.clear(base?.trigger);
       return batch;
     },
     prepareTick() {

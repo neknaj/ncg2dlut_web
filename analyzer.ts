@@ -101,10 +101,36 @@ export class WaveView {
   }
 }
 
-// One frame can contain many small synchronous Wasm calls. No input, device
-// or trigger can observe the overwritten prefix of an unarmed capture.
+type ProbeTrigger = {
+  slot:number; mask:number; edge:string; previous:number; after:number;
+  // Elapsed ticks since the first matching edge, including discarded ticks.
+  age?:number;
+};
+
+// Scan the watched bit before writing the ring. The simulation and devices
+// advance through the whole block even when acquisition ends partway through.
+function retained(trigger:ProbeTrigger, ticks:number, stride:number, values:Uint8Array) {
+  if (trigger.age===undefined) {
+    let offset=trigger.slot;
+    for (let i=0;i<ticks;i++,offset+=stride) {
+      const next=Number((values[offset]&trigger.mask)!==0);
+      if (next===trigger.previous) continue;
+      const hit=triggered(trigger.edge,trigger.previous,next);
+      trigger.previous=next;
+      if (hit) {
+        trigger.age=ticks-i-1;
+        break;
+      }
+    }
+  } else trigger.age+=ticks;
+  if (trigger.age===undefined || trigger.age<=trigger.after) return ticks;
+  return Math.max(0,ticks-(trigger.age-trigger.after));
+}
+
+// One frame can contain many small synchronous Wasm calls.
 export class ProbeWindow {
   readonly points:Uint16Array;
+  trigger?:ProbeTrigger;
   private readonly data:Uint8Array;
   private readonly stride:number;
   private next=0;
@@ -116,10 +142,18 @@ export class ProbeWindow {
     this.data=new Uint8Array(this.stride*sampleLimit);
   }
 
-  clear() { this.next=this.length=0; }
+  clear(trigger?:ProbeTrigger) {
+    this.next=this.length=0;
+    this.trigger=trigger;
+  }
 
   append(ticks:number, values:Uint8Array) {
     if (this.stride*ticks!==values.length) throw new Error("Probe count mismatch");
+    if (this.trigger) {
+      ticks=retained(this.trigger,ticks,this.stride,values);
+      if (!ticks) return;
+      if (ticks*this.stride<values.length) values=values.subarray(0,ticks*this.stride);
+    }
     this.length=Math.min(sampleLimit,this.length+ticks);
     if (!this.stride) return;
     if (values.length>=this.data.length) {

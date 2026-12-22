@@ -765,6 +765,18 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     changed();
   };
 
+  function markTrigger(trace:Trace,tick:number) {
+    captured=tick;
+    rearm.hidden=false;
+    trace.row.classList.add("trigger-hit");
+  }
+  function recordedThrough(tick:number) {
+    // Count actual ticks. Same-tick edits replace the last sample.
+    if (captured!==undefined && tick-captured>=after) {
+      lastTick=captured+after;
+      frozen=true;
+    } else lastTick=tick;
+  }
   function clear() {
     for (const { samples, row } of active.values()) {
       samples.clear();
@@ -788,22 +800,34 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     get recording() { return !frozen && active.size > 0; },
     capture() {
       if (!active.size || frozen || captured!==undefined || active.size>128) return;
-      // Only held boundary inputs can be proven constant for the whole
-      // batch. If a driver just changed one, record the first edge normally.
-      if (source) {
-        for (const {signal:{read},previous} of active.values()) {
-          if (previous!==undefined && (read.probe || read()!==previous)) return;
-        }
-      }
       const sites=probes();
       if (buffer?.points!==sites) buffer=new ProbeWindow(sites);
       else buffer.clear();
+      if (source) {
+        for (const {signal:{read},previous,slot} of active.values()) {
+          if (previous===undefined) continue;
+          // A device can change a boundary input just before the first tick.
+          if (!read.probe) {
+            if (read()!==previous) return;
+          } else {
+            if (slot===undefined || slot<0 || buffer.trigger) return;
+            buffer.trigger={slot,mask:read.probe.mask,edge:detection,previous,after};
+          }
+        }
+      }
       return buffer;
     },
     finishCapture(window:ProbeWindow,tick:number) {
-      for (const {signal:{read},slot,samples} of active.values())
+      const {trigger}=window;
+      for (const trace of active.values()) {
+        const {signal:{read},slot,samples}=trace;
         window.replay(samples,slot,read.probe?.mask ?? read());
-      lastTick=tick;
+        if (trigger && trace.previous!==undefined) {
+          trace.previous=trigger.previous;
+          if (trigger.age!==undefined) markTrigger(trace,tick-trigger.age);
+        }
+      }
+      recordedThrough(tick);
     },
     // Limit replay work per worker reply, including off-screen signals.
     get batchLimit() { return frozen || !active.size ? 65535 : Math.max(1,Math.floor(65536/active.size)); },
@@ -879,20 +903,13 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
           next=Number((values[offset+trace.slot] & read.probe.mask)!==0);
         } else next=read();
         if (waiting && trace.previous!==undefined) {
-          if (trace.slot!==-1 && triggered(detection, trace.previous, next)) {
-            captured = tick;
-            rearm.hidden = false;
-            trace.row.classList.add("trigger-hit");
-          }
+          if (trace.slot!==-1 && triggered(detection,trace.previous,next)) markTrigger(trace,tick);
           trace.previous = next;
         }
         if (trace.slot===-1) trace.slot=undefined;
         trace.samples.record(next, tick === lastTick);
       }
-      lastTick = tick;
-      // Count actual ticks, including batched updates. Same-tick edits
-      // replace the last sample without consuming the post-trigger window.
-      if (captured!==undefined && tick-captured>=after) frozen=true;
+      recordedThrough(tick);
       if (paint) redraw();
     },
   };
