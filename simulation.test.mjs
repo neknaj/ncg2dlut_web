@@ -356,6 +356,19 @@ if (!isMainThread) {
         assert.deepEqual(large.activeRows,expected);
         assert.equal(large.states[h*(w+2)],2);
       }
+      // Observe both phases across a batch, including the final snapshot.
+      const points=Uint16Array.of(1,1,w,h-1,w,h);
+      let observed=0;
+      const done=await large.stepFrame(17,10000,{points,record(values,offset) {
+        const signal=(observed++%2)*15;
+        const read=i=>values ? values[offset+i] : large.getState(points[2*i],points[2*i+1]);
+        assert.equal(read(0),signal);
+        assert.equal(read(1),signal);
+        assert.equal(read(2),0);
+      }});
+      assert.equal(done,17);
+      assert.equal(observed,done);
+      assert.deepEqual(large.activeRows,new Uint8Array(h));
       large.selectWat();
       large.step();
       assert.equal(large.activeRows,undefined);
