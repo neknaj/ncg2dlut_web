@@ -209,14 +209,22 @@ export class Cells extends Map<number, HTMLButtonElement> {
     view.addEventListener("wheel", wheel, {passive: false});
     const observer = new ResizeObserver(resize);
     observer.observe(view);
-    view.addEventListener("scroll", refresh);
+    const scroll = () => { if (bounds) refresh(); };
+    view.addEventListener("scroll", scroll);
     this.dispose = () => {
       observer.disconnect();
-      view.removeEventListener("scroll", refresh);
+      view.removeEventListener("scroll", scroll);
       view.removeEventListener("wheel", wheel);
       overview.dispose();
     };
-    fitting = width * height > 4096 || fitSize() >= detail || guided;
+    const large = width * height > 4096;
+    fitting = large || guided || fitSize() >= detail;
+    if (large && !guided) {
+      // Measure the fitted viewport in the first ResizeObserver callback.
+      // Laying out the full grid here would also flush all the new traces.
+      board.hidden = true;
+      return;
+    }
     if (!fitting) {
       view.scrollTo(0, 0);
       adjust(normal);
