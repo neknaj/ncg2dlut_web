@@ -327,10 +327,12 @@ async function start(width: number, height: number,
   const previousPorts = new Int8Array(ports.length).fill(-1);
   let visible: number[] = [];
   let lights: ReturnType<typeof portLights> | undefined, relight=false;
+  let edgeLayout: Parameters<typeof portLights> | undefined;
   cells.onBounds = (left, top, right, bottom, target, pitch) => {
     lights?.remove();
     relight=!!lights;
     lights=undefined;
+    edgeLayout=undefined;
     // Port order is top, alternating left/right, then bottom.
     const next = new Set<number>();
     for (let x = left; target && x < right; x++) {
@@ -356,9 +358,11 @@ async function start(width: number, height: number,
       previousPorts[i] = -1;
       target.append(button);
     }
-    if (cells.overview ? pitch<20 && visible.length>=96 : visible.length>=24) {
+    if (cells.overview && pitch<20 && visible.length>=96) {
       lights=portLights(target,pitch,width,height,left,top,right,bottom);
       relight=true;
+    } else if (!cells.overview && visible.length>=24) {
+      edgeLayout=[target,pitch,width,height,left,top,right,bottom];
     }
   };
 
@@ -419,6 +423,7 @@ async function start(width: number, height: number,
     const pins = edited===undefined ? undefined : boundaryPins(width,height,edited);
     const relabelAll = portLabels!==waves.labelRevision || (!pins && portLayout!==circuit.layoutRevision);
     const focus=document.activeElement;
+    let changedOutputs=0;
     visible.forEach(i => {
       const { button, high, driven } = ports[i];
       if (!button) return;
@@ -428,6 +433,7 @@ async function start(width: number, height: number,
       const relabel = relabelAll || pins?.includes(i);
       if (!relabel && !diff && !relight) return;
       const fresh=previousPorts[i]<0;
+      if (!fresh && (diff & 1)) changedOutputs++;
       if (relabel || fresh || (diff & 4) || (!driven && (diff & 2)))
         describePort(circuit,ports[i],waves.labels,waves.watchedInput(ports[i]));
       if (fresh || (diff & 2)) button.setAttribute("aria-pressed", String(high));
@@ -437,7 +443,14 @@ async function start(width: number, height: number,
       if (!lights || button===hovered || button===focus || fresh || relabel || (diff&6))
         portTitle(button, flags);
     });
+    // Small or quiet circuits keep the button lamps. Only allocate
+    // canvas strips after observing many changes in a single frame.
     relight=false;
+    if (edgeLayout && changedOutputs>=24) {
+      lights=portLights(...edgeLayout);
+      edgeLayout=undefined;
+      relight=true;
+    }
     portLayout = circuit.layoutRevision;
     portLabels = waves.labelRevision;
     cells.draw();
