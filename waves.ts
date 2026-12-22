@@ -9,6 +9,9 @@ const names = { up: "上", right: "右", down: "下", left: "左" };
 type Signal = { id: string; label: string; input: boolean; read: SignalReader };
 const height = 32, axisHeight = 18;
 const groupSize = 4, minColumnWidth = 440;
+// The panel survives a circuit change. Start with its last observed width
+// so a new set of traces usually needs only one grid layout.
+const widths = new WeakMap<Element, number>();
 
 export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, circuit: Circuit,
     settings: string | null | undefined, changed: () => void, labelsChanged:()=>void) {
@@ -81,11 +84,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   let cursor: number | undefined;
 
   // Reading clientWidth after updating the board forces synchronous layout.
-  const widths = new WeakMap<Element, number>();
   const observer = new ResizeObserver(entries => {
     for (const entry of entries) {
       widths.set(entry.target, entry.contentRect.width);
-      if (entry.target === traces) layout();
+      if (entry.target === traces && columnCount() !== axes.length) layout();
     }
     redraw();
   });
@@ -106,10 +108,14 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
     if (needsPaint) redraw();
   }, {root:traces,rootMargin:"40px 0px"});
 
+  function columnCount() {
+    const capacity = Math.max(1, Math.floor((widths.get(traces) ?? 0) / minColumnWidth));
+    return Math.min(Math.ceil(active.size / groupSize), capacity);
+  }
+
   // Keep all four directions together before advancing to the next column.
   function layout() {
-    const capacity = Math.max(1, Math.floor((widths.get(traces) ?? 0) / minColumnWidth));
-    const columns = Math.min(Math.ceil(active.size / groupSize), capacity);
+    const columns = columnCount();
     if (columns !== axes.length) {
       cursor = undefined;
       for (const {canvas} of axes.splice(columns)) {
@@ -161,8 +167,10 @@ export function setupWaves(ports: Port[], cells: import("./viewport.ts").Cells, 
   // Every row is right-aligned, including signals added after recording began.
   function grid(ctx: CanvasRenderingContext2D, width: number, h: number) {
     const isAxis = h === axisHeight;
-    ctx.textAlign = "center";
-    ctx.font = "12px monospace";
+    if (isAxis) {
+      ctx.textAlign = "center";
+      ctx.font = "12px monospace";
+    }
     const pitch = width / count;
     const every = 2 ** Math.max(0, Math.ceil(Math.log2(58 / pitch)));
     for (let n = 0; n < count; n += Math.max(1, every / 8)) {

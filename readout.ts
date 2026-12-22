@@ -8,7 +8,7 @@ export function canvasReadout(output: HTMLElement, color: string, font: number, 
   const canvas = document.createElement("canvas");
   const text = document.createTextNode("");
   canvas.append(text);
-  output.replaceChildren(canvas);
+  if (output.firstChild) output.replaceChildren();
   let ctx: CanvasRenderingContext2D | undefined;
   const height = font * 1.5;
   canvas.style.cssText = "display:block;width:" + width + "px;height:" + height + "px;max-width:100%";
@@ -23,7 +23,6 @@ export function canvasReadout(output: HTMLElement, color: string, font: number, 
     }
     if (text.parentNode !== canvas) {
       canvas.append(text);
-      output.replaceChildren(canvas);
       scale = 0;
     }
     if (scale === devicePixelRatio && text.data === value) return;
@@ -40,5 +39,8 @@ export function canvasReadout(output: HTMLElement, color: string, font: number, 
     text.data = value;
     ctx.clearRect(0,0,width,height);
     ctx.fillText(value, align === "right" ? width : align === "center" ? width / 2 : 0, font * 1.08, width);
+    // Resolve the font before attaching a new readout. Otherwise the
+    // first paint can force layout of all newly inserted trace rows.
+    if (canvas.parentNode !== output) output.replaceChildren(canvas);
   };
 }
