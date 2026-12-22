@@ -48,8 +48,13 @@ if (!isMainThread) {
       })),/read failed/);
     }
     const counts={load:0,index:0,save:0};
-    let edit=false;
+    const sent=[], received=[];
+    let edit, replace;
     globalThis.Worker=class extends Worker {
+      postMessage(job,transfer) {
+        if (job.entries) sent.push(job.entries.byteLength);
+        return super.postMessage(job,transfer);
+      }
       constructor(url) {
         super(new URL(import.meta.url),{workerData:url.href});
         this.on("message",data=>{
@@ -57,9 +62,16 @@ if (!isMainThread) {
             assert(data.chunk.byteLength<=chunkSize);
             counts[data.kind]++;
           }
-          if (edit && data.kind==="save" && data.offset===chunkSize) {
-            edit=false;
-            copy.setLut(1,1,1n);
+          if (data.entries) {
+            received.push(data.entries.byteLength);
+            if (replace) {
+              replace.setLut(1,1,1n);
+              replace=undefined;
+            }
+          }
+          if (edit && ((data.kind==="save" && data.offset===chunkSize) || data.file)) {
+            edit.setLut(1,1,1n);
+            edit=undefined;
           }
           this.onmessage({data});
         });
@@ -95,7 +107,55 @@ if (!isMainThread) {
     const saved=await copy.file();
     assert.equal(saved.type,"application/octet-stream");
     assert(Buffer.from(await source.arrayBuffer()).equals(Buffer.from(await saved.arrayBuffer())));
-    assert.deepEqual(counts,{load:9,index:2,save:9});
+    assert.deepEqual(counts,{load:0,index:0,save:0});
+    assert.deepEqual(sent,[board.occupiedSites.size*12]);
+    assert.deepEqual(received,sent);
+
+    // Empty layouts, a single high bit in the last cell, and both sides
+    // of the sparse transfer limit. Reusing a board must clear stale LUTs.
+    {
+      const a=await createCircuit(width,height), b=await createCircuit(width,height);
+      try {
+        for (const n of [0,1,8192]) {
+          if (n===1) a.setLut(width,height,0x8000000000000000n);
+          if (n===8192) for(let i=1;i<n;i++)
+            a.setLut(i%width+1,Math.floor(i/width)+1,0xabcdef1234567890n+BigInt(i));
+          const image=await a.file();
+          const dest=await createCircuit(width,height);
+          try {
+            await dest.loadFile(image);
+            assert.equal(dest.occupiedCount,n);
+            assert.equal(received.at(-1),n*12);
+            assert.equal(sent.at(-1),n*12);
+            assert.deepEqual(dest.occupiedSites,a.occupiedSites);
+            assert.deepEqual(dest.occupied,a.occupied);
+            assert.deepEqual(dest.captureLayout().subarray(64),a.captureLayout().subarray(64));
+          } finally { dest.dispose(); }
+        }
+        a.setLut(2,5,1n);
+        assert.equal(a.occupiedSites,undefined);
+        await b.loadFile(await a.file());
+        assert.equal(b.occupiedCount,8193);
+        assert.equal(b.occupiedSites,undefined);
+        assert.deepEqual(counts,{load:9,index:2,save:9});
+        assert.deepEqual(b.occupied,a.occupied);
+        edit=b;
+        await assert.rejects(b.file(),/保存中に回路が変更/);
+        assert.equal(edit,undefined);
+        await b.loadFile(source);
+        assert.equal(b.getLut(1,1),0n);
+        assert.equal(b.getLut(2,5),0n);
+        assert.deepEqual(b.occupied,board.occupied);
+        assert.deepEqual(b.occupiedSites,board.occupiedSites);
+        replace=await createCircuit(width,height);
+        const interrupted=replace;
+        try {
+          await assert.rejects(interrupted.loadFile(source),/読み込み中に回路が変更/);
+          assert.equal(interrupted.getLut(1,1),1n);
+          assert.equal(interrupted.getLut(width,height),0n);
+        } finally { interrupted.dispose(); }
+      } finally { a.dispose(); b.dispose(); }
+    }
 
     // The exact count can shortcut the initial overview. A later edit
     // must never use the count for a previous layout.
@@ -111,9 +171,9 @@ if (!isMainThread) {
       assert.equal(imported.occupied[0],0);
     } finally { full.dispose(); imported.dispose(); }
 
-    edit=true;
+    edit=copy;
     await assert.rejects(copy.file(),/保存中に回路が変更/);
-    assert.equal(edit,false);
+    assert.equal(edit,undefined);
     const edited=await copy.file();
     const obsolete=await createCircuit(width,height);
     const pending=obsolete.loadFile(source);

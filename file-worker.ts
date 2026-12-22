@@ -1,4 +1,5 @@
 import {loadRuntime} from "@neknaj/ncg2dlut-wat";
+import {gatherLuts, occupiedIndices, scatterLuts} from "./layout-transfer.ts";
 import {chunkSize, headerSize, readImage, writeImage, type FileJob, type FileMessage} from "./file-image.ts";
 
 function send(message: FileMessage, transfer: Transferable[] = []) {
@@ -32,11 +33,18 @@ self.onmessage = async ({data}: MessageEvent<FileJob>) => {
       const runtime = await loadRuntime(memory);
       const occupiedCount = runtime.indexLuts(headerSize,size,cells);
       // Release no bytes to the new circuit until the full image is valid.
+      const occupied = new Uint8Array(memory.buffer,size,cells);
+      if (data.sparseLimit !== undefined && occupiedCount<=data.sparseLimit) {
+        const entries = gatherLuts(luts,occupiedCount ? occupiedIndices(occupied) : [],occupiedCount);
+        send({kind:"done",occupiedCount,entries},[entries.buffer]);
+        return;
+      }
       await exchange("load",luts);
-      await exchange("index",new Uint8Array(memory.buffer,size,cells));
+      await exchange("index",occupied);
       send({kind:"done",occupiedCount});
     } else {
-      await exchange("save",luts);
+      if (data.entries) scatterLuts(luts,data.entries);
+      else await exchange("save",luts);
       send({kind:"done", file:await writeImage(memory,width,height)});
     }
   } catch (error) {

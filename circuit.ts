@@ -1,6 +1,7 @@
 import { loadRuntime } from "@neknaj/ncg2dlut-wat";
 import { chunkSize, headerSize as header, readImage, writeImage, type FileJob, type FileMessage, type FileResult } from "./file-image.ts";
 import {eventSession, yieldTask} from "./background.ts";
+import {gatherLuts, occupiedIndices, scatterLuts} from "./layout-transfer.ts";
 import type {EventFactory, Events, Frame} from "./event-frame.ts";
 import type {Rect} from "./selection.ts";
 export {loadEvents} from "./event-frame.ts";
@@ -57,7 +58,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
   function indexSites(start: number, length: number) {
     if (!sites) return;
     const part = occupied.subarray(start,start+length);
-    for (let i=part.indexOf(1); i>=0; i=part.indexOf(1,i+1)) {
+    for (const i of occupiedIndices(part)) {
       if (sites.size === siteLimit) { sites = undefined; return; }
       sites.add(start+i);
     }
@@ -548,7 +549,11 @@ export async function createCircuit(width: number, height: number, Engine?: Even
           if (data.kind === "error") return reject(data.error);
           if (!source && layoutRevision !== revision)
             return reject(new Error("保存中に回路が変更されたため、保存を中止しました。"));
-          if (data.kind === "done") return resolve(data);
+          if (data.kind === "done") {
+            if (data.entries && layoutRevision!==revision)
+              return reject(new Error("読み込み中に回路が変更されたため、読み込みを中止しました。"));
+            return resolve(data);
+          }
           try {
             const {kind,offset,chunk} = data;
             const target = kind === "index" ? occupied : bytes;
@@ -567,7 +572,15 @@ export async function createCircuit(width: number, height: number, Engine?: Even
             worker.postMessage(chunk,[chunk.buffer]);
           } catch (error) { reject(error); }
         };
-        worker.postMessage({width,height,source} satisfies FileJob);
+        const job: FileJob = {width,height,source};
+        // Omitted cells are zero only on a new board. Replacing an
+        // existing layout still transfers every cell, including clears.
+        if (source) {
+          if (!revision && sites) job.sparseLimit = siteLimit;
+        } else if (sites) {
+          job.entries = gatherLuts(bytes,sites,sites.size);
+        }
+        worker.postMessage(job, job.entries ? [job.entries.buffer] : []);
       });
     } finally {
       signal.removeEventListener("abort",cancel);
@@ -581,8 +594,14 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     async loadFile(source: Blob) {
       if (source.size !== fileSize) throw new RangeError("Invalid file size");
       const loaded = await transferFile(source);
-      if (loaded) indexed(loaded.occupiedCount);
-      else {
+      if (loaded) {
+        if (loaded.entries) {
+          const positions = new Set<number>();
+          scatterLuts(bytes,loaded.entries,i=>{ occupied[i]=1; positions.add(i); });
+          sites=positions;
+        }
+        indexed(loaded.occupiedCount);
+      } else {
         await readImage(memory,source,width,height,lifetime.signal);
         reindex();
       }
