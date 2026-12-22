@@ -57,8 +57,9 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       sites.add(start+i);
     }
   }
-  let current = new Uint8Array(memory.buffer, fileSize, size);
-  let next = new Uint8Array(memory.buffer, fileSize + size, size);
+  const stateA = new Uint8Array(memory.buffer, fileSize, size);
+  const stateB = new Uint8Array(memory.buffer, fileSize + size, size);
+  let current: Uint8Array = stateA, next: Uint8Array = stateB;
   let events: Events | undefined;
   let remote: ReturnType<typeof eventSession> | undefined;
   type Pending = [Side,number,boolean][];
@@ -87,11 +88,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       dirty = false;
       return;
     }
-    const state = events.snapshot();
     changedCells = undefined;
     stateRevision++;
-    for (let y = 0; y < height; y++) {
-      current.set(state.subarray(y * width, (y + 1) * width), (y + 1) * stride + 1);
+    if (!events.paddedSnapshot?.(current)) {
+      const state = events.snapshot();
+      for (let y = 0; y < height; y++) {
+        current.set(state.subarray(y * width, (y + 1) * width), (y + 1) * stride + 1);
+      }
     }
     dirty = false;
   }
@@ -230,6 +233,15 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     if (queue) for (const [side,index,high] of queue) setInput(side,index,high);
   }
 
+  // The worker transfers a complete padded board into its own ArrayBuffer.
+  // Copy it into Wasm memory only when a WAT tick will need that pointer.
+  function restoreWatBuffer() {
+    if (current.buffer===memory.buffer) return;
+    const target=next===stateA ? stateB : stateA;
+    target.set(current);
+    current=target;
+  }
+
   function useWat() {
     remote?.dispose();
     remote=undefined;
@@ -237,6 +249,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     events?.free();
     events = undefined;
     compile = false;
+    restoreWatBuffer();
     finishBatch();
   }
 
@@ -339,8 +352,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     }
   }
 
-  function swap() {
-    [current,next]=[next,current];
+  function swap(padded?:Uint8Array) {
+    if (current.buffer!==memory.buffer) remote?.recycle(current);
+    if (padded) current=padded;
+    else {
+      current=next;
+      next=next===stateA ? stateB : stateA;
+    }
     changedCells=undefined;
     stateRevision++;
     initial=false;
@@ -348,6 +366,7 @@ export async function createCircuit(width: number, height: number, Engine?: Even
 
   function replay(frame:Frame, observer?:Observer) {
     const {changes,ends,snapshot,samples}=frame;
+    const padded=frame.padded ? snapshot : undefined;
     if (samples && typeof observer==="object") {
       const stride=observer.points.length/2;
       for (let t=0;t<frame.ticks-1;t++) observer.record(samples,t*stride);
@@ -358,10 +377,10 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       for (let i=0;i<ends.length;i++) {
         apply(changes,from,ends[i]);
         from=ends[i];
-        if (snapshot && i===ends.length-1) swap();
+        if (snapshot && i===ends.length-1) swap(padded);
         observer();
       }
-    } else if (snapshot) swap();
+    } else if (snapshot) swap(padded);
     else apply(changes);
     if (!snapshot && changes.length) {
       changedCells=changes;
@@ -395,12 +414,13 @@ export async function createCircuit(width: number, height: number, Engine?: Even
           remote=undefined;
           compile=false;
           Engine=undefined;
+          restoreWatBuffer();
           if (!onCompileError) throw error;
           onCompileError(error);
         }
         if (frame) {
           if (pending!==batch) return 0;
-          if (frame.snapshot) await stage(frame.snapshot,batch);
+          if (frame.snapshot && !frame.padded) await stage(frame.snapshot,batch);
           return pending===batch ? replay(frame,observer) : 0;
         }
       }
@@ -591,6 +611,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
     get stateRevision() { materialize(); return stateRevision; },
     // Changes from the immediately preceding state revision, when available.
     get changes(): Readonly<Uint32Array> | undefined { materialize(); return changedCells; },
+    // Live view, valid until the next update. The worker can reuse a
+    // retired frame once the renderer has switched to the new board.
     get states(): Readonly<Uint8Array> { materialize(); return current; },
     get eventMode() { return compile || !!events || !!remote; },
     selectWat() {
@@ -688,6 +710,8 @@ export async function createCircuit(width: number, height: number, Engine?: Even
       events = undefined;
       dirty = false;
       compile = !!Engine;
+      current=stateA;
+      next=stateB;
       current.fill(0);
       next.fill(0);
     },

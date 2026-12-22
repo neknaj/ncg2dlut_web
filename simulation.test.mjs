@@ -33,6 +33,29 @@ if (!isMainThread) {
         grid.stepN(2);
         assert.equal(grid.getState(257,256),15);
         grid.free();
+        // A local engine writes into an existing WAT buffer. The full
+        // board includes held inputs at both ends of the row.
+        const local=await createCircuit(257,256,Engine);
+        const wat=await createCircuit(257,256);
+        const design=new BigUint64Array(257*256).fill(0x5555555555555555n);
+        for (const b of [local,wat]) {
+          loadTables(b,design);
+          b.setInput("left",256,true);
+          b.setInput("right",1,true);
+        }
+        const heap=local.states.buffer;
+        for (const n of [1,2,1]) {
+          local.stepN(n);
+          wat.stepN(n);
+          assert.equal(local.states.buffer,heap);
+          assert.deepEqual(local.states,wat.states);
+        }
+        local.selectWat();
+        local.stepN(2);
+        wat.stepN(2);
+        assert.deepEqual(local.states,wat.states);
+        local.dispose();
+        wat.dispose();
       }
       assert.deepEqual(paths,["rs-simd","rs-large","rs-simd"]);
     } finally {
@@ -206,6 +229,66 @@ if (!isMainThread) {
     } finally {
       actual.dispose();
       expected.dispose();
+    }
+  }
+
+  // Switch out of the worker after a dense tick. The last complete
+  // board, including input edges, must be the starting point for WAT.
+  for (const transition of ["manual","error","reset"]) {
+    const Worker=globalThis.Worker;
+    let blocked=false, errors=0;
+    globalThis.Worker=class extends Worker {
+      postMessage(data,...args) {
+        if (blocked) throw new Error("worker stopped");
+        super.postMessage(data,...args);
+      }
+    };
+    const w=258, h=257, luts=new BigUint64Array(w*h);
+    for (let i=0;i<luts.length;i+=2) {
+      luts[i]=0x00ff00ff00ff00ffn;
+      luts[i+1]=0x00000000ffffffffn;
+    }
+    luts[w-1]=0xfedcba9876543210n;
+    const actual=await createCircuit(w,h,Rust,()=>errors++);
+    const expected=await createCircuit(w,h);
+    try {
+      for (const b of [actual,expected]) {
+        loadTables(b,luts);
+        b.setInput("up",w,true);
+      }
+      const heap=actual.states.buffer;
+      assert.equal(await actual.stepFrame(3,1000),3);
+      expected.stepN(3);
+      assert.notEqual(actual.states.buffer,heap);
+      assert.deepEqual(actual.states,expected.states);
+      const retired=actual.states;
+      await actual.stepFrame(1,0);
+      expected.step();
+      const displayed=actual.states;
+      const transfer=actual.stepFrame(1,0);
+      assert.equal(retired.byteLength,0);
+      assert.deepEqual(displayed,expected.states);
+      expected.step();
+      assert.equal(await transfer,1);
+      assert.deepEqual(actual.states,expected.states);
+      if (transition==="reset") {
+        actual.reset();
+        expected.reset();
+        actual.selectWat();
+      } else if (transition==="manual") actual.selectWat();
+      else blocked=true;
+      for (const b of [actual,expected]) b.setInput("right",1,true);
+      for (let i=0;i<3;i++) {
+        expected.step();
+        assert.equal(await actual.stepFrame(1,0),1);
+        assert.equal(actual.states.buffer,heap);
+        assert.deepEqual(actual.states,expected.states);
+      }
+      assert.equal(errors,transition==="error" ? 1 : 0);
+    } finally {
+      actual.dispose();
+      expected.dispose();
+      globalThis.Worker=Worker;
     }
   }
 

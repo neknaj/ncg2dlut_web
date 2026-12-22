@@ -6,8 +6,10 @@ export function eventSession(width:number,height:number,luts:Uint8Array) {
   const worker=new Worker(new URL("./event-worker.ts",import.meta.url), {type:"module"});
   let init:Command["init"]={width,height,base:new URL(".",location.href).href};
   let inputs:Command["inputs"]=[];
+  let spare:Uint8Array | undefined;
   let rejectPending:((reason:Error)=>void) | undefined;
   return {
+    recycle(board:Uint8Array) { spare=board; },
     setInput(side:number,index:number,high:boolean) { inputs.push([side,index,high]); },
     run(limit:number,budget:number,observe:Command["observe"]) {
       return new Promise<Frame>((resolve,reject)=>{
@@ -27,7 +29,9 @@ export function eventSession(width:number,height:number,luts:Uint8Array) {
           rejectPending=undefined;
           resolve(data);
         };
-        worker.postMessage({init,inputs,limit,budget,observe} satisfies Command);
+        worker.postMessage({init,inputs,limit,budget,observe,spare} satisfies Command,
+          spare ? [spare.buffer] : []);
+        spare=undefined;
         init=undefined;
         inputs=[];
       }).finally(()=>{

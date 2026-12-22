@@ -4,6 +4,7 @@ export interface Events {
   getState(x: number, y: number): number;
   getStates?(points: Uint16Array): Uint8Array;
   snapshot(): Uint8Array;
+  paddedSnapshot?(target?:Uint8Array): Uint8Array | undefined;
   takeChanges?(): Uint32Array | undefined;
   free(): void;
 }
@@ -29,6 +30,8 @@ export type Command = {
   // just the analyzer's sources while coalescing the board updates.
   observe: boolean | Uint16Array;
   inputs: [number, number, boolean][];
+  // A retired frame, never the board that the UI is still displaying.
+  spare?: Uint8Array;
   init?: {width: number; height: number; base: string};
 };
 
@@ -37,8 +40,10 @@ export type Frame = {
   changes: Uint32Array;
   // Exclusive end of each observed tick in changes, including quiet ticks.
   ends?: Uint32Array;
-  // A dense last tick replaces the entire interior.
+  // A dense last tick replaces the board. A padded snapshot includes
+  // the input edges and is already in the renderer's memory layout.
   snapshot?: Uint8Array;
+  padded?: boolean;
   // Tick-major states for the observed cells before the final tick.
   samples?: Uint8Array;
 };
@@ -57,10 +62,15 @@ export function simulate(engine: Events, command: Command): Frame {
   let samples: Uint8Array | undefined;
   const parts: Uint32Array[] = [];
   let snapshot: Uint8Array | undefined;
+  let padded=false;
   let ticks=0, n=0;
   function collect() {
     const part=engine.takeChanges?.();
-    if (!part) snapshot=engine.snapshot();
+    if (!part) {
+      snapshot=engine.paddedSnapshot?.(command.spare);
+      padded=!!snapshot;
+      snapshot ??= engine.snapshot();
+    }
     else if (part.length) { parts.push(part); n+=part.length; }
   }
   const start=performance.now();
@@ -89,6 +99,6 @@ export function simulate(engine: Events, command: Command): Frame {
     let offset=0;
     for (const part of parts) { changes.set(part,offset); offset+=part.length; }
   }
-  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot,
+  return {ticks,changes,ends:ends?.subarray(0,ticks),snapshot,padded,
     samples:samples?.subarray(0,(ticks-1)*stride)};
 }
