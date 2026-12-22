@@ -25,7 +25,7 @@ export function connections(lut:bigint, dir:number) {
   };
 }
 
-function portCell(circuit:Circuit, side:Side, index:number) {
+export function portCell(circuit:Circuit, side:Side, index:number) {
   const x = side==="left" ? 1 : side==="right" ? circuit.width : index;
   const y = side==="up" ? 1 : side==="down" ? circuit.height : index;
   const dir = sides.indexOf(side);
@@ -104,14 +104,18 @@ export function connectedSignals(circuit:Circuit, ports:readonly Pick<Port,"side
   };
 }
 
+export function portLabels(circuit:Circuit, port:Port, aliases:ReadonlyMap<string,string>) {
+  const {x,y,dir} = portCell(circuit,port.side,port.index);
+  const d = "URDL"[dir];
+  const label = (type:string) => aliases.get(type+d+port.index) ?? aliases.get(type+x+"-"+y+d);
+  return {input:label("i"),output:label("o")};
+}
+
 export function describePort(circuit:Circuit, port:Port, aliases:Map<string,string>, watched:boolean) {
   const {side,index,button,high,driven} = port;
   if (!button) return;
-  const {x,y,dir} = portCell(circuit,side,index);
-  const {input:used,output} = connections(circuit.getLut(x,y),dir);
-  const d = "URDL"[dir];
-  const label = (type:string) => aliases.get(type+d+index) ?? aliases.get(type+x+"-"+y+d);
-  const i = label("i"), o = label("o");
+  const {input:used,output} = portConnections(circuit,side,index);
+  const {input:i,output:o} = portLabels(circuit,port,aliases);
   // A HIGH input must stay reachable even after its consumer is edited away.
   const input = used || !!i || watched || high || !!driven;
   button.tabIndex = input ? 0 : -1;

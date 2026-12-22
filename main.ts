@@ -27,6 +27,8 @@ const exampleButton = document.querySelector<HTMLButtonElement>("#examples-open"
 const startTools = document.querySelector<HTMLElement>("#start-tools")!;
 const welcome = document.querySelector<HTMLDialogElement>("#welcome")!;
 const versions = document.querySelector<HTMLButtonElement>("#versions")!;
+const analysisButton = document.querySelector<HTMLButtonElement>("#analysis-open")!;
+const analysisDialog = document.querySelector<HTMLDialogElement>("#analysis")!;
 document.querySelector<HTMLButtonElement>("#new-tab")!.onclick = () => {
   window.open(location.pathname, "_blank", "noopener");
 };
@@ -342,6 +344,24 @@ async function start(width: number, height: number,
   const rates = rateDisplay(() => ticks, io.timing.measured);
   if (ioSettings) await io.restore();
   if (token!==revision) {io.dispose();waves.dispose();circuit.dispose();return;}
+  let analysis: AbortController | undefined;
+  analysisButton.disabled=false;
+  analysisButton.onclick=async()=>{
+    analysis?.abort();
+    const {signal}=analysis=new AbortController();
+    const status=analysisDialog.querySelector<HTMLElement>("#analysis-status")!;
+    status.textContent="回路を解析中…";
+    analysisDialog.querySelector<HTMLElement>("#analysis-results")!.hidden=true;
+    analysisDialog.showModal();
+    analysisDialog.scrollTop=0;
+    try {
+      const {analyze}=await import("./analysis/dialog.ts");
+      if (!signal.aborted) await analyze(circuit,ports,waves.labels,signal);
+    } catch (error) {
+      if (!signal.aborted) status.textContent=String(error instanceof Error ? error.message : error);
+    }
+  };
+  analysisDialog.onclose=()=>{ if (!analysisDialog.open) analysis?.abort(); };
   let portLayout = -1, portLabels = -1;
 
   function render(record = true) {
@@ -525,6 +545,9 @@ async function start(width: number, height: number,
     stop();
     progress(false);
     disposeSelection();
+    analysis?.abort();
+    analysisDialog.close();
+    analysisButton.disabled=true;
     transforms.close();
     io.dispose();
     cells.dispose();

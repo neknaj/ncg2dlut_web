@@ -5,3 +5,5 @@ public/rs-large/
 public/rs-simd/
 decoder/target/
 decoder/pkg/
+analysis/target/
+analysis/pkg/

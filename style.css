@@ -458,6 +458,35 @@ th { font: 600 13px "Klee One", serif; padding: 2px 0 }
 #notice { color: #ffe2a9 }
 #project-name { width: 12em; padding: 0 5px }
 #history { width: min(1040px, 96vw); font-size: 14px }
+#analysis { width: max-content; min-width: min(460px, 95vw); max-width: min(1100px, 96vw); font-size: 14px }
+.analysis-bar, #analysis-pages:not([hidden]), #analysis-columns:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px }
+.analysis-bar { justify-content: space-between }
+.analysis-bar strong { font-size: 17px }
+#analysis-status p { margin: 6px 0; max-width: 44em }
+#analysis-status span, #analysis-table small { color: #c4c4c4 }
+#analysis-results { padding-top: 6px; margin-top: 9px; border-top: 1px solid #444 }
+#analysis-results h3 { font-size: 16px; margin: 0 }
+#analysis-prefix { font: 15px/1.5 monospace; padding: 0 4px; max-width: 50vw }
+#analysis-columns:not(:empty) { margin-top: 6px }
+#analysis-scroll { overflow: auto; max-height: 59dvh; margin-top: 6px }
+#analysis-table { width: 100%; border-spacing: 1px; background: #383838; text-align: center; font-variant-numeric: tabular-nums }
+#analysis-table[aria-busy=true] { opacity: .55 }
+#analysis-table thead { position: sticky; top: 0; background: #383838 }
+#analysis-table th { padding: 2px 7px; white-space: nowrap; min-width: 43px }
+#analysis-table th.inputs { color: #8fd7ff; background: #102532 }
+#analysis-table th.outputs { color: #ffc35a; background: #32230e }
+#analysis-table small { display: block; font: 13px/1.4 "Klee One", serif }
+#analysis .analysis-delay { color: #ffcb76 }
+#analysis-table td { font: 15px/1.5 monospace; color: #aaa; background: #0a0a0a }
+#analysis-table td.high { font-weight: bold }
+#analysis-table td.inputs.high { background: #0c1f2d; color: #52baff }
+#analysis-table td.outputs.high { background: #2d200e; color: #ffa500 }
+#analysis-table tr:hover td { background: #292929 }
+#analysis-table tr.analysis-current td { box-shadow: inset 0 1px #8ba7b8, inset 0 -1px #8ba7b8 }
+#analysis-cell { margin-top: 8px }
+#analysis-cell summary { cursor: pointer; color: #8fd7ff }
+#analysis-cell p { margin: 4px 0; max-width: 30em }
+#analysis-lut { font: 14px/1.6 monospace; width: 100% }
 dialog:modal, #decode-options { max-height: 92dvh; background: #111; color: #eee; border: 1px solid #87c6e8; padding: 0 12px 12px; box-shadow: 0 10px 50px #000; overscroll-behavior: contain }
 dialog::backdrop { background: rgb(0 0 0 / 82%) }
 :is(dialog,#decode-options) > .history-heading {

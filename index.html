@@ -108,6 +108,7 @@
           <span id="file-mode" hidden>大規模回路・手動保存</span>
           <label>回路名 <input id="project-name" maxlength="80" placeholder="無題の回路" disabled></label>
           <button id="io-open" aria-controls="io-panel">I/O</button>
+          <button id="analysis-open" aria-haspopup="dialog" aria-controls="analysis" disabled>回路解析</button>
           <button id="versions" aria-haspopup="dialog" aria-controls="history">履歴・分岐</button><button id="checkpoint">メモを残す</button>
           <button id="open">読込</button><input hidden id="file" type="file" accept=".ncg2dlut,.bundle,.bin,application/octet-stream">
           <button id="save">保存</button><button id="share">URLをコピー</button>
@@ -289,6 +290,32 @@
     <p id="decode-hint"></p>
     <p>直近 512 tick を解析する。時間基準は回路の 1 秒に相当する tick 数を指定する。</p>
   </div>
+  <dialog id="analysis" aria-labelledby="analysis-title">
+    <form method="dialog" class="history-heading">
+      <h2 id="analysis-title">回路解析</h2><button>閉じる</button>
+    </form>
+    <div id="analysis-status" role="status"></div>
+    <section id="analysis-results" hidden>
+      <div class="analysis-bar">
+        <h3>真理値表</h3>
+        <form id="analysis-pages" hidden>
+          <button type="button" id="analysis-prev" aria-label="前の16行">前へ</button>
+          <label><span id="analysis-fixed"></span> <input id="analysis-prefix" type="text" spellcheck="false" inputmode="numeric" autocomplete="off" required></label>
+          <button>表示</button>
+          <button type="button" id="analysis-next" aria-label="次の16行">次へ</button>
+        </form>
+      </div>
+      <div id="analysis-columns"></div>
+      <div id="analysis-scroll" tabindex="0" role="region" aria-label="回路全体の真理値表">
+        <table id="analysis-table" aria-label="入力の組み合わせと確定後の出力"></table>
+      </div>
+      <details id="analysis-cell" hidden>
+        <summary>1 セル用の LUT</summary>
+        <p>各辺の入出力を同じ向きの端子に割り当てる。出力の確定値は元の回路と一致し、遅延は 1 tick になる。</p>
+        <input id="analysis-lut" aria-label="1 セル用の 64 bit LUT" readonly>
+      </details>
+    </section>
+  </dialog>
   <dialog id="history" aria-labelledby="history-title">
     <form method="dialog" class="history-heading">
       <h2 id="history-title">このブラウザーの回路と履歴</h2><button>閉じる</button>

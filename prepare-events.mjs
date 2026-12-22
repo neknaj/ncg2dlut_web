@@ -1,6 +1,9 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import "./decoder/build.mjs";
+import {buildWasm} from "./build-wasm.mjs";
+
+buildWasm("analysis",new URL("./analysis/",import.meta.url));
 
 // Keep the browser adapter and its Wasm together, outside the default WAT bundle.
 function prepare(dist, dir, root = new URL("../", dist)) {

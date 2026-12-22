@@ -5,7 +5,7 @@ import { glyph, inputMask, outputAt, symbols as gateSymbols } from "./glyph.ts";
 import { showSignals } from "./signals.ts";
 import { loadLut, U, R, D, L, HIGH, LOW } from "@neknaj/ncg2dlut-wat";
 
-function formatBinary(value: number | bigint, width: 16 | 64) {
+export function formatBinary(value: number | bigint, width: 16 | 64) {
   return "0b" + value.toString(2).padStart(width, "0").match(/.{4}/g)!.join("_");
 }
 
